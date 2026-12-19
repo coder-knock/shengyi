@@ -1,0 +1,775 @@
+// 声译 · 原文朗读会话（Service Worker 侧）
+// 负责：在原始网页上启动朗读、抽取正文、维护朗读队列与设置、协调 Offscreen 播放器与后台预朗诵，
+// 并把播放状态转发给网页中的标注层（content/page-reader.js）。
+
+import {
+  buildReadingChunks, normalizeBlocks, detectLang, blocksToText, shortHash, clip
+} from '../lib/text.js';
+import { loadSettings, clampRate, toEdgeRate, VOICE_CATALOG_KEY } from '../lib/settings.js';
+import {
+  CURATED_VOICES, mergeCatalog, optionLabel, DEFAULT_VOICE_ZH, DEFAULT_VOICE_EN
+} from '../lib/voices.js';
+import { makeAudioStorageKey } from '../lib/audio-cache.js';
+import {
+  handlePrefetchStart, handlePrefetchStop, handlePrefetchBoost
+} from './prefetch.js';
+
+const PAGE_SESSION_KEY = 'vbPageSession';
+const OFFSCREEN_PATH = 'offscreen/offscreen.html';
+const MAX_PAGE_BLOCKS = 320;
+const MAX_PAGE_CHARS = 30000;
+const PREGEN_AHEAD = 4;
+
+let pageSession = undefined; // undefined = 尚未从 storage.session 读取
+let lastPlayerState = null;
+let creatingOffscreen = null;
+
+const VOICE_FOR_SPEECH = {
+  ja: 'ja-JP-NanamiNeural',
+  ko: 'ko-KR-SunHiNeural',
+  fr: 'fr-FR-YvetteNeural',
+  de: 'de-DE-TanjaNeural',
+  es: 'es-ES-ElviraNeural'
+};
+
+export function isRestrictedUrl(url) {
+  const value = String(url || '');
+  if (!value) return true;
+  if (/^(chrome|edge|about|chrome-extension|moz-extension|devtools|view-source|data|javascript):/i.test(value)) return true;
+  if (/chromewebstore\.google\.com|chrome\.google\.com\/webstore/i.test(value)) return true;
+  return false;
+}
+
+function hostnameOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch (error) {
+    return '';
+  }
+}
+
+function capBlocks(blocks) {
+  let total = 0;
+  let truncated = false;
+  const list = [];
+  for (const block of blocks) {
+    if (list.length >= MAX_PAGE_BLOCKS || total + block.text.length > MAX_PAGE_CHARS) {
+      truncated = true;
+      break;
+    }
+    total += block.text.length;
+    list.push(block);
+  }
+  return { blocks: list, truncated };
+}
+
+function clampIndex(value, total) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || total <= 0) return 0;
+  return Math.max(0, Math.min(total - 1, Math.floor(number)));
+}
+
+function chooseVoiceForLang(lang, settings) {
+  if (!settings.autoVoice) {
+    if (lang === 'zh') return settings.voice || settings.voiceZh || DEFAULT_VOICE_ZH;
+    return settings.voice || settings.voiceEn || DEFAULT_VOICE_EN;
+  }
+  const configured = settings.languageVoices && settings.languageVoices[lang];
+  if (configured) return configured;
+  if (lang === 'zh') return settings.voiceZh || DEFAULT_VOICE_ZH;
+  if (lang === 'en') return settings.voiceEn || DEFAULT_VOICE_EN;
+  const mapped = VOICE_FOR_SPEECH[lang];
+  return mapped || settings.voiceEn || DEFAULT_VOICE_EN;
+}
+
+function chooseRateForLang(lang, settings) {
+  if (settings.autoRateByLanguage && settings.languageRates && settings.languageRates[lang] !== undefined) {
+    return clampRate(settings.languageRates[lang]);
+  }
+  return clampRate(settings.rate);
+}
+
+function buildChunksForSession(session) {
+  if (!session) return [];
+  return buildReadingChunks(session.blocks, session.granularity, 220);
+}
+
+function signatureForSession(session, chunks = null) {
+  if (!session) return '';
+  const list = chunks || buildChunksForSession(session);
+  const textSignature = shortHash(list.map((chunk) => chunk.text).join('\n'));
+  return `${session.voice}|${toEdgeRate(session.rate)}|${session.granularity}|${textSignature}`;
+}
+
+function chunkSummary(chunk) {
+  if (!chunk) return null;
+  return {
+    text: String(chunk.text || ''),
+    blockIndex: Number(chunk.blockIndex) || 0,
+    sentenceIndex: Number.isInteger(chunk.sentenceIndex) ? chunk.sentenceIndex : null
+  };
+}
+
+async function saveSession() {
+  try {
+    if (pageSession) await chrome.storage.session.set({ [PAGE_SESSION_KEY]: pageSession });
+    else await chrome.storage.session.remove(PAGE_SESSION_KEY);
+  } catch (error) {
+    console.warn('[声译] 保存原文朗读会话失败：', error);
+  }
+}
+
+async function getSession() {
+  if (pageSession !== undefined) return pageSession;
+  try {
+    const stored = await chrome.storage.session.get(PAGE_SESSION_KEY);
+    pageSession = stored && stored[PAGE_SESSION_KEY] ? stored[PAGE_SESSION_KEY] : null;
+  } catch (error) {
+    pageSession = null;
+  }
+  return pageSession;
+}
+
+export async function getPageSession() {
+  return getSession();
+}
+
+async function sendTab(tabId, message) {
+  if (typeof tabId !== 'number') return null;
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch (error) {
+    return null;
+  }
+}
+
+async function getVoiceOptions() {
+  let voices = CURATED_VOICES.slice();
+  try {
+    const stored = await chrome.storage.local.get(VOICE_CATALOG_KEY);
+    const catalog = stored && stored[VOICE_CATALOG_KEY];
+    if (catalog && Array.isArray(catalog.voices) && catalog.voices.length) {
+      voices = mergeCatalog(catalog.voices);
+    }
+  } catch (error) {
+    // 使用内置常用音色
+  }
+  const seen = new Set();
+  const options = [];
+  voices.forEach((voice) => {
+    if (!voice || !voice.shortName || seen.has(voice.shortName)) return;
+    seen.add(voice.shortName);
+    options.push({ id: voice.shortName, label: optionLabel(voice) });
+  });
+  return options;
+}
+
+function combinedState(session = pageSession) {
+  if (!session) return { active: false };
+  const chunks = buildChunksForSession(session);
+  const total = chunks.length;
+  const player = lastPlayerState && lastPlayerState.sessionId === session.id ? lastPlayerState : null;
+  const index = clampIndex(
+    player && Number.isInteger(player.currentIndex) ? player.currentIndex : session.currentIndex,
+    total
+  );
+  const fallbackChunk = chunks[index] ? chunkSummary(chunks[index]) : null;
+  return {
+    active: true,
+    sessionId: session.id,
+    tabId: session.tabId,
+    title: session.title,
+    url: session.url,
+    site: session.site,
+    source: session.source,
+    lang: session.lang,
+    total,
+    currentIndex: index,
+    playing: player ? Boolean(player.playing) : false,
+    loading: player ? Boolean(player.loading) : false,
+    finished: player ? Boolean(player.finished) : false,
+    hasStarted: player ? Boolean(player.hasStarted) : false,
+    chunk: player && player.chunk ? player.chunk : fallbackChunk,
+    voice: session.voice,
+    rate: session.rate,
+    granularity: session.granularity,
+    time: player && Number.isFinite(player.time) ? player.time : 0,
+    duration: player && Number.isFinite(player.duration) ? player.duration : 0,
+    error: player && player.error ? player.error : ''
+  };
+}
+
+async function broadcastState() {
+  if (!pageSession) return;
+  await sendTab(pageSession.tabId, { type: 'VB_PAGE_STATE', state: combinedState(pageSession) });
+}
+
+// ---------------------------------------------------------------------------
+// Offscreen 播放器
+// ---------------------------------------------------------------------------
+async function hasOffscreenDocument() {
+  try {
+    if (chrome.runtime && typeof chrome.runtime.getContexts === 'function') {
+      const contexts = await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT'],
+        documentUrls: [chrome.runtime.getURL(OFFSCREEN_PATH)]
+      });
+      return Array.isArray(contexts) && contexts.length > 0;
+    }
+  } catch (error) {
+    // 回退到 hasDocument
+  }
+  try {
+    if (chrome.offscreen && typeof chrome.offscreen.hasDocument === 'function') {
+      return await chrome.offscreen.hasDocument();
+    }
+  } catch (error) {
+    // 忽略
+  }
+  return false;
+}
+
+async function ensureOffscreenDocument() {
+  if (await hasOffscreenDocument()) return;
+  if (!creatingOffscreen) {
+    creatingOffscreen = chrome.offscreen.createDocument({
+      url: OFFSCREEN_PATH,
+      reasons: ['AUDIO_PLAYBACK'],
+      justification: '在原始网页中朗读并标注时，在后台合成与播放 TTS 语音。'
+    }).catch((error) => {
+      const message = String((error && error.message) || error || '');
+      if (!/Only a single offscreen document|already exists/i.test(message)) throw error;
+    }).finally(() => {
+      creatingOffscreen = null;
+    });
+  }
+  await creatingOffscreen;
+}
+
+async function sendOffscreen(message, { retries = 8 } = {}) {
+  await ensureOffscreenDocument();
+  let lastError = null;
+  for (let i = 0; i < retries; i += 1) {
+    try {
+      return await chrome.runtime.sendMessage(message);
+    } catch (error) {
+      lastError = error;
+      const text = String((error && error.message) || error || '');
+      if (!/Receiving end does not exist|Could not establish connection/i.test(text)) break;
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+  }
+  throw lastError || new Error('OFFSCREEN_UNAVAILABLE');
+}
+
+async function postToExistingOffscreen(message) {
+  try {
+    if (!(await hasOffscreenDocument())) return null;
+    return await chrome.runtime.sendMessage(message);
+  } catch (error) {
+    return null;
+  }
+}
+
+function buildOffscreenPayload(session, chunks = null) {
+  const list = chunks || buildChunksForSession(session);
+  return {
+    sessionId: session.id,
+    tabId: session.tabId,
+    chunks: list,
+    voice: session.voice,
+    rate: session.rate,
+    bridgeUrl: session.bridgeUrl,
+    granularity: session.granularity
+  };
+}
+
+function syncedChunk(session, chunks, index) {
+  const chunk = chunks[index];
+  return chunk
+    ? { text: chunk.text, blockIndex: chunk.blockIndex, sentenceIndex: Number.isInteger(chunk.sentenceIndex) ? chunk.sentenceIndex : null }
+    : null;
+}
+
+/** Offscreen 文档被系统回收后（例如暂停超过 30 秒），用会话状态重建播放器再执行操作。 */
+async function restoreOffscreen(session) {
+  const chunks = buildChunksForSession(session);
+  const index = clampIndex(session.currentIndex, chunks.length);
+  session.currentIndex = index;
+  lastPlayerState = {
+    active: true,
+    sessionId: session.id,
+    tabId: session.tabId,
+    playing: false,
+    loading: false,
+    finished: false,
+    hasStarted: index > 0,
+    currentIndex: index,
+    total: chunks.length,
+    chunk: syncedChunk(session, chunks, index),
+    voice: session.voice,
+    rate: session.rate,
+    granularity: session.granularity,
+    time: 0,
+    duration: 0,
+    error: ''
+  };
+  await sendOffscreen({
+    type: 'VB_OFFSCREEN_LOAD',
+    session: buildOffscreenPayload(session, chunks),
+    startIndex: index,
+    autoPlay: false
+  });
+  await sendTab(session.tabId, { type: 'VB_PAGE_STATE', state: combinedState(session) });
+}
+
+// ---------------------------------------------------------------------------
+// 后台预朗诵联动
+// ---------------------------------------------------------------------------
+function stringifyPrefetchKey(text, session) {
+  return makeAudioStorageKey(text, session.voice, toEdgeRate(session.rate));
+}
+
+async function startPrefetchForPage(session, { source = 'auto' } = {}) {
+  if (!session) return null;
+  const chunks = buildChunksForSession(session);
+  if (!chunks.length) return null;
+  const signature = signatureForSession(session, chunks);
+  let result = null;
+  try {
+    result = await handlePrefetchStart({
+      signature,
+      voice: session.voice,
+      rate: session.rate,
+      bridgeUrl: session.bridgeUrl,
+      texts: chunks.map((chunk) => chunk.text),
+      source,
+      tabId: session.tabId
+    });
+  } catch (error) {
+    return null;
+  }
+  if (result && result.state) {
+    await sendTab(session.tabId, { type: 'VB_PAGE_PREFETCH', state: result.state });
+  }
+  return result ? result.state : null;
+}
+
+async function boostNextForSession(session, startIndex = null) {
+  if (!session) return;
+  const chunks = buildChunksForSession(session);
+  if (!chunks.length) return;
+  const index = clampIndex(startIndex === null ? session.currentIndex : startIndex, chunks.length);
+  const keys = [];
+  for (let i = index + 1; i < Math.min(chunks.length, index + 1 + PREGEN_AHEAD); i += 1) {
+    keys.push(stringifyPrefetchKey(chunks[i].text, session));
+  }
+  if (!keys.length) return;
+  try {
+    await handlePrefetchBoost({ signature: signatureForSession(session, chunks), keys });
+  } catch (error) {
+    // 忽略
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 启动 / 停止原文朗读
+// ---------------------------------------------------------------------------
+export async function startInlineReading(tab, { preferSelection = true } = {}) {
+  if (!tab || typeof tab.id !== 'number') {
+    return { ok: false, reason: 'NO_TAB', message: '没有找到当前标签页。' };
+  }
+  if (isRestrictedUrl(tab.url)) {
+    return { ok: false, reason: 'RESTRICTED_PAGE', message: '当前页面不允许扩展读取；请换一个普通文章页，或在侧边栏粘贴文本。' };
+  }
+
+  await stopPageSession({ teardown: true });
+  const tabId = tab.id;
+
+  try {
+    await chrome.scripting.insertCSS({ target: { tabId }, files: ['content/page-reader.css'] }).catch(() => {});
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['content/extractor.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['content/page-reader.js'] });
+  } catch (error) {
+    return { ok: false, reason: 'INJECT_FAILED', message: '当前页面不允许扩展读取，请换一个普通网页，或在侧边栏粘贴文本。' };
+  }
+
+  let response = null;
+  let usedSelection = false;
+  if (preferSelection !== false) {
+    try {
+      const result = await chrome.tabs.sendMessage(tabId, { type: 'VB_EXTRACT', preferSelection: true });
+      if (result && result.ok && result.source === 'selection') {
+        response = result;
+        usedSelection = true;
+      }
+    } catch (error) {
+      // 继续尝试提取整页
+    }
+  }
+  if (!response) {
+    try {
+      response = await chrome.tabs.sendMessage(tabId, { type: 'VB_EXTRACT', preferSelection: false });
+    } catch (error) {
+      response = null;
+    }
+  }
+
+  if (!response || !response.ok) {
+    const message = response && response.code === 'NO_SELECTION'
+      ? '请先在页面上选中一段文字，再点一次朗读。'
+      : (response && response.message) || '没有识别到足够的正文内容。可以选中文字后再试，或在侧边栏粘贴文本。';
+    await sendTab(tabId, { type: 'VB_PAGE_FAILED', message });
+    return { ok: false, reason: (response && response.code) || 'EXTRACT_FAILED', message };
+  }
+
+  const normalized = normalizeBlocks(response.blocks || []);
+  const capped = capBlocks(normalized);
+  if (!capped.blocks.length) {
+    await sendTab(tabId, { type: 'VB_PAGE_FAILED', message: '没有识别到足够的正文内容。' });
+    return { ok: false, reason: 'EMPTY', message: '没有识别到足够的正文内容。' };
+  }
+
+  const settings = await loadSettings();
+  const rawTitle = clip(String(response.title || tab.title || '未命名页面'), 110);
+  const title = usedSelection ? `${rawTitle} · 节选` : rawTitle;
+  const url = response.url || tab.url || '';
+  const site = response.site || hostnameOf(url);
+  const lang = detectLang(blocksToText(capped.blocks));
+  const granularity = settings.granularity === 'sentence' ? 'sentence' : 'paragraph';
+  const voice = chooseVoiceForLang(lang, settings);
+  const rate = chooseRateForLang(lang, settings);
+  const truncated = Boolean(response.truncated || capped.truncated);
+
+  const session = {
+    id: `pg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    tabId,
+    windowId: typeof tab.windowId === 'number' ? tab.windowId : null,
+    title,
+    url,
+    site,
+    source: usedSelection ? 'selection' : 'page',
+    lang,
+    blocks: capped.blocks,
+    truncated,
+    granularity,
+    voice,
+    rate,
+    bridgeUrl: settings.bridgeUrl,
+    currentIndex: 0,
+    playing: false,
+    updatedAt: Date.now()
+  };
+  pageSession = session;
+  lastPlayerState = null;
+  await saveSession();
+
+  const chunks = buildChunksForSession(session);
+  if (!chunks.length) {
+    pageSession = null;
+    await saveSession();
+    await sendTab(tabId, { type: 'VB_PAGE_FAILED', message: '没有可朗读的内容。' });
+    return { ok: false, reason: 'EMPTY_CHUNKS', message: '没有可朗读的内容。' };
+  }
+
+  const voiceOptions = await getVoiceOptions();
+  await sendTab(tabId, {
+    type: 'VB_PAGE_INIT',
+    sessionId: session.id,
+    material: { title, url, site, source: session.source, lang, blocks: capped.blocks, truncated },
+    settings: { granularity, autoPregen: settings.autoPregen },
+    voices: voiceOptions
+  });
+
+  // 先给网页一个即时状态，立刻标注第一段并显示“正在合成语音…”。
+  lastPlayerState = {
+    active: true,
+    sessionId: session.id,
+    tabId,
+    playing: false,
+    loading: true,
+    finished: false,
+    hasStarted: true,
+    currentIndex: 0,
+    total: chunks.length,
+    chunk: syncedChunk(session, chunks, 0),
+    voice,
+    rate,
+    granularity,
+    time: 0,
+    duration: 0,
+    error: ''
+  };
+  await sendTab(tabId, { type: 'VB_PAGE_STATE', state: combinedState(session) });
+
+  try {
+    await sendOffscreen({
+      type: 'VB_OFFSCREEN_LOAD',
+      session: buildOffscreenPayload(session, chunks),
+      startIndex: 0,
+      autoPlay: true
+    });
+  } catch (error) {
+    lastPlayerState = { ...lastPlayerState, loading: false, playing: false, error: '后台播放器启动失败，请重试' };
+    await sendTab(tabId, { type: 'VB_PAGE_STATE', state: combinedState(session) });
+    return { ok: false, reason: 'OFFSCREEN_FAILED', message: '后台播放器启动失败，请重试。' };
+  }
+
+  if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
+
+  // 通知已打开的侧边栏暂停自身播放，避免两个声音同时响。
+  chrome.runtime.sendMessage({ type: 'VB_PAGE_STARTED', tabId, sessionId: session.id }).catch(() => {});
+  return { ok: true, sessionId: session.id };
+}
+
+export async function startInlineFromPanel(tabId = null) {
+  let tab = null;
+  try {
+    if (typeof tabId === 'number') {
+      tab = await chrome.tabs.get(tabId);
+    } else {
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+      tab = active || null;
+    }
+  } catch (error) {
+    tab = null;
+  }
+  if (!tab) return { ok: false, message: '找不到原网页标签页，请切回文章页后重试。' };
+  if (isRestrictedUrl(tab.url)) {
+    return { ok: false, reason: 'RESTRICTED_PAGE', message: '当前页面不允许扩展读取，无法在原文中朗读。' };
+  }
+  return startInlineReading(tab, { preferSelection: false });
+}
+
+export async function stopPageSession({ teardown = true, silent = false } = {}) {
+  const session = await getSession();
+  if (!session) return;
+  const tabId = session.tabId;
+  const signature = signatureForSession(session);
+  pageSession = null;
+  lastPlayerState = null;
+  await saveSession();
+  await postToExistingOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'stop', sessionId: session.id });
+  try {
+    await handlePrefetchStop({ signature, tabId });
+  } catch (error) {
+    // 忽略
+  }
+  if (teardown) await sendTab(tabId, { type: 'VB_PAGE_TEARDOWN' });
+}
+
+// ---------------------------------------------------------------------------
+// 播放操作
+// ---------------------------------------------------------------------------
+async function dispatchPlayerOp(op, payload = {}) {
+  const session = await getSession();
+  if (!session) return { ok: false, message: '原文朗读会话已结束，请重新点击扩展图标开始。' };
+
+  if (op === 'stop') {
+    await stopPageSession({ teardown: true });
+    return { ok: true };
+  }
+
+  if (!['toggle', 'play', 'pause', 'prev', 'next', 'seek', 'startFromBlock', 'setRate', 'setVoice', 'setGranularity'].includes(op)) {
+    return { ok: false, message: '不支持的播放操作。' };
+  }
+
+  if (op === 'startFromBlock') {
+    // 从指定段落的第一个片段开始（逐句模式下即该段第一句），并自动播放。
+    const chunks = buildChunksForSession(session);
+    const blockIndex = Math.max(0, Math.floor(Number(payload.blockIndex) || 0));
+    let target = chunks.findIndex((chunk) => chunk.blockIndex >= blockIndex);
+    if (target === -1) target = Math.max(0, chunks.length - 1);
+    session.currentIndex = target;
+    session.updatedAt = Date.now();
+    await saveSession();
+    if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
+    await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'seek', index: target, autoplay: true });
+    boostNextForSession(session, target).catch(() => {});
+    return { ok: true, index: target };
+  }
+
+  if (op === 'setRate') {
+    const nextRate = clampRate(payload.rate);
+    if (Math.abs(nextRate - session.rate) < 1e-9) return { ok: true };
+    session.rate = nextRate;
+    session.updatedAt = Date.now();
+    await saveSession();
+    if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
+    await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'setRate', rate: nextRate });
+    const settings = await loadSettings();
+    if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
+    return { ok: true };
+  }
+
+  if (op === 'setVoice') {
+    const nextVoice = String(payload.voice || '').trim();
+    if (!nextVoice || nextVoice === session.voice) return { ok: true };
+    session.voice = nextVoice;
+    session.updatedAt = Date.now();
+    await saveSession();
+    if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
+    await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'setVoice', voice: nextVoice });
+    const settings = await loadSettings();
+    if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
+    return { ok: true };
+  }
+
+  if (op === 'setGranularity') {
+    const next = payload.granularity === 'sentence' ? 'sentence' : 'paragraph';
+    if (next === session.granularity) return { ok: true };
+    const oldChunks = buildChunksForSession(session);
+    const currentBlock = oldChunks[clampIndex(session.currentIndex, oldChunks.length)]
+      ? oldChunks[clampIndex(session.currentIndex, oldChunks.length)].blockIndex
+      : 0;
+    const wasPlaying = Boolean(lastPlayerState && (lastPlayerState.playing || lastPlayerState.loading));
+    session.granularity = next;
+    const newChunks = buildChunksForSession(session);
+    let targetIndex = newChunks.findIndex((chunk) => chunk.blockIndex >= currentBlock);
+    if (targetIndex === -1) targetIndex = Math.max(0, newChunks.length - 1);
+    session.currentIndex = targetIndex;
+    session.updatedAt = Date.now();
+    await saveSession();
+    if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
+    await sendOffscreen({
+      type: 'VB_OFFSCREEN_CONTROL',
+      op: 'setQueue',
+      chunks: newChunks,
+      startIndex: targetIndex,
+      autoPlay: wasPlaying,
+      granularity: next
+    });
+    const settings = await loadSettings();
+    if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
+    return { ok: true };
+  }
+
+  if (op === 'seek') {
+    const chunks = buildChunksForSession(session);
+    const target = clampIndex(payload.index, chunks.length);
+    session.currentIndex = target;
+    session.updatedAt = Date.now();
+    await saveSession();
+    if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
+    await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'seek', index: target, autoplay: Boolean(payload.autoplay) });
+    boostNextForSession(session, target).catch(() => {});
+    return { ok: true };
+  }
+
+  // toggle / play / pause / prev / next
+  if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
+  await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op });
+  return { ok: true };
+}
+
+export async function handlePageRequest(message, sender) {
+  if (!message || typeof message !== 'object') return { ok: false };
+  const action = message.action;
+  const senderTabId = sender && sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null;
+
+  if (action === 'player') {
+    try {
+      return await dispatchPlayerOp(message.op, message);
+    } catch (error) {
+      return { ok: false, message: (error && error.message) || '播放操作失败，请重试。' };
+    }
+  }
+
+  if (action === 'getState') {
+    const session = await getSession();
+    if (session && senderTabId !== null && session.tabId !== senderTabId) {
+      return { ok: true, state: { active: false } };
+    }
+    return { ok: true, state: combinedState(session) };
+  }
+
+  if (action === 'openSettings') {
+    const url = chrome.runtime.getURL('sidepanel/sidepanel.html?settings=1&tab=voice');
+    try {
+      if (chrome.windows && typeof chrome.windows.create === 'function') {
+        await chrome.windows.create({ url, type: 'popup', width: 480, height: 920, focused: true });
+        return { ok: true };
+      }
+      await chrome.tabs.create({ url });
+      return { ok: true };
+    } catch (error) {
+      try {
+        await chrome.tabs.create({ url });
+        return { ok: true };
+      } catch (fallbackError) {
+        return { ok: false, message: '无法打开设置窗口，请在 chrome://extensions 的声译详情里点「扩展程序选项」。' };
+      }
+    }
+  }
+
+  if (action === 'openSidePanel') {
+    const session = await getSession();
+    const tabId = senderTabId ?? (session ? session.tabId : null);
+    let windowId = session && typeof session.windowId === 'number' ? session.windowId : null;
+    try {
+      if (!windowId && typeof tabId === 'number') {
+        const tab = await chrome.tabs.get(tabId);
+        windowId = tab && typeof tab.windowId === 'number' ? tab.windowId : null;
+      }
+      if (typeof windowId === 'number') {
+        await chrome.sidePanel.open({ windowId });
+        return { ok: true };
+      }
+    } catch (error) {
+      return { ok: false, message: '无法自动打开侧边栏，请右键扩展图标后选择「打开声译侧边栏」。' };
+    }
+    return { ok: false, message: '无法自动打开侧边栏，请右键扩展图标后选择「打开声译侧边栏」。' };
+  }
+
+  if (action === 'stop') {
+    await stopPageSession({ teardown: true });
+    return { ok: true };
+  }
+
+  return { ok: false, message: '未知操作' };
+}
+
+// ---------------------------------------------------------------------------
+// Offscreen 状态回传
+// ---------------------------------------------------------------------------
+export async function handleOffscreenState(playerState) {
+  const session = await getSession();
+  if (!session || !playerState || playerState.sessionId !== session.id) return;
+  lastPlayerState = playerState;
+  const previousIndex = session.currentIndex;
+  const previousPlaying = session.playing;
+  if (Number.isInteger(playerState.currentIndex)) session.currentIndex = playerState.currentIndex;
+  session.playing = Boolean(playerState.playing);
+  session.updatedAt = Date.now();
+  if (previousIndex !== session.currentIndex || previousPlaying !== session.playing) {
+    saveSession().catch(() => {});
+  }
+  await sendTab(session.tabId, { type: 'VB_PAGE_STATE', state: combinedState(session) });
+  if (playerState.playing && previousIndex !== session.currentIndex) {
+    boostNextForSession(session).catch(() => {});
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 标签页生命周期
+// ---------------------------------------------------------------------------
+export function initPageSessionHost() {
+  if (chrome.tabs && chrome.tabs.onRemoved) {
+    chrome.tabs.onRemoved.addListener((tabId) => {
+      getSession().then((session) => {
+        if (session && session.tabId === tabId) stopPageSession({ teardown: false });
+      }).catch(() => {});
+      handlePrefetchStop({ tabId }).catch(() => {});
+    });
+  }
+  if (chrome.tabs && chrome.tabs.onUpdated) {
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+      if (changeInfo.status === 'loading') {
+        getSession().then((session) => {
+          if (session && session.tabId === tabId) stopPageSession({ teardown: false });
+        }).catch(() => {});
+        handlePrefetchStop({ tabId }).catch(() => {});
+      }
+    });
+  }
+}

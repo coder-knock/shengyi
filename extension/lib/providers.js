@@ -638,16 +638,12 @@ export async function translateUnits(texts, options) {
   if (onProgress) onProgress({ done: cachedCount, total: unique.length, phase: missing.length ? 'translating' : 'done' });
 
   let actualEngine = engine;
-  const base = { target: targetLang.code, targetLang, sourceLang, settings };
+  const base = { target: targetLang.code, targetLang, sourceLang, settings, signal, onDownload: options.onDownload };
 
   if (missing.length) {
     const report = (completed) => {
       if (onProgress) onProgress({ done: Math.min(unique.length, cachedCount + completed), total: unique.length, phase: 'translating' });
     };
-    const reportDownload = (loaded) => {
-      if (typeof options.onDownload === 'function') options.onDownload(loaded);
-    };
-
     let translations = null;
     try {
       translations = await runEngine(engine, missing, settings, base, report);
@@ -667,11 +663,17 @@ export async function translateUnits(texts, options) {
     if (!Array.isArray(translations) || translations.length !== missing.length) {
       throw new TranslationError('翻译引擎返回的结果数量与原文不一致，请重试。', 'RESULT_MISMATCH');
     }
+    const cacheMeta = {
+      target: targetLang.code,
+      targetLabel: targetLang.label,
+      engine: actualEngine,
+      engineLabel: engineLabel(actualEngine, settings)
+    };
     missing.forEach((text, index) => {
       const value = String(translations[index] || '').trim();
       if (!value) throw new TranslationError('翻译引擎返回了空结果，请重试。', 'EMPTY_RESULT');
       resultByText.set(text, value);
-      if (cache) cache.set(makeKey(text), value);
+      if (cache) cache.set(makeKey(text), value, { ...cacheMeta, source: text.slice(0, 300) });
     });
     if (onProgress) onProgress({ done: unique.length, total: unique.length, phase: 'done' });
   }

@@ -1,19 +1,32 @@
 import assert from 'node:assert/strict';
 import {
-  detectLang, splitSentences, splitLongSentence, buildChunks, measureText, parsePastedText,
-  normalizeBlocks, shortHash, blocksToText, formatClock
+  detectLang, splitSentences, splitLongSentence, buildChunks, buildSentenceChunks, buildReadingChunks,
+  measureText, parsePastedText, normalizeBlocks, shortHash, blocksToText, formatClock
 } from '../extension/lib/text.js';
 import {
   parseSegments, cleanModelOutput, chatCompletionsUrl, translateUnits, registerProvider,
   TranslationError, getBuiltinStatus, TARGET_LANGUAGES, engineLabel
 } from '../extension/lib/providers.js';
 import { buildVoiceGroups, mergeCatalog, previewTextForVoice, getVoice, optionLabel } from '../extension/lib/voices.js';
-import { normalizeSettings, normalizeBridgeUrl, clampRate, AI_PRESETS, DEFAULT_SETTINGS, DEFAULT_LANGUAGE_RATES } from '../extension/lib/settings.js';
+import { normalizeSettings, normalizeBridgeUrl, clampRate, toEdgeRate, AI_PRESETS, DEFAULT_SETTINGS, DEFAULT_LANGUAGE_RATES } from '../extension/lib/settings.js';
 import { makeAudioStorageKey } from '../extension/lib/audio-cache.js';
 import {
   normalizeNotionId, toRichText, clipTitle, buildExcerptBlocks, notionCheckConnection,
-  notionSaveExcerpt, notionCreateExcerptDatabase, NotionError, NOTION_VERSION
+  notionSaveExcerpt, notionCreateExcerptDatabase, buildVocabCardBlocks, NotionError, NOTION_VERSION
 } from '../extension/lib/notion.js';
+import {
+  normalizeEnglishKey, createEmptyHistory, normalizeEnglishHistory, mergeNotionWordsIntoHistory,
+  summarizeHistory, annotateCandidates, recordAnalysisInHistory, recordCardsSaved,
+  buildEnglishPrompt, parseEnglishAnalysis, callEnglishAnalysis
+} from '../extension/lib/english.js';
+import { isRetryablePrefetchError, prefetchBackoffMs } from '../extension/background/prefetch.js';
+
+async function closeMockServer(server) {
+  await new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+    server.closeAllConnections?.();
+  });
+}
 
 let passed = 0;
 const failures = [];
@@ -78,6 +91,31 @@ await test('buildChunks：空输入安全', () => {
   assert.deepEqual(buildChunks([], 100), []);
   assert.deepEqual(buildChunks([{ text: '   ' }, { text: '' }], 100), []);
   assert.deepEqual(splitSentences(''), []);
+});
+
+await test('buildReadingChunks：逐句拆分保留段落与句序号，超长句按长度切分', () => {
+  const blocks = [
+    { type: 'p', text: '你好。今天天气很好！要出去走走吗？' },
+    { type: 'p', text: 'Hello world. Is this working? Yes.' }
+  ];
+  const sentences = buildReadingChunks(blocks, 'sentence', 80);
+  assert.deepEqual(sentences.map((c) => c.text), ['你好。', '今天天气很好！', '要出去走走吗？', 'Hello world.', 'Is this working?', 'Yes.']);
+  assert.deepEqual(sentences.map((c) => c.blockIndex), [0, 0, 0, 1, 1, 1]);
+  assert.deepEqual(sentences.map((c) => c.sentenceIndex), [0, 1, 2, 0, 1, 2]);
+  assert.deepEqual(sentences.map((c) => c.id), [0, 1, 2, 3, 4, 5]);
+
+  const longSentence = '这是一段很长很长的句子，'.repeat(10) + '终于结束。';
+  const pieces = buildSentenceChunks([{ type: 'p', text: longSentence }], 40);
+  assert.ok(pieces.length > 1);
+  assert.ok(pieces.every((c) => c.blockIndex === 0 && c.sentenceIndex === 0));
+  assert.ok(pieces.every((c) => c.text.length <= 40));
+  assert.equal(pieces.map((c) => c.text).join(''), longSentence);
+
+  const paragraphs = buildReadingChunks(blocks, 'paragraph', 80);
+  assert.equal(paragraphs.length, 2);
+  assert.equal(paragraphs[0].blockIndex, 0);
+  assert.equal(paragraphs[1].blockIndex, 1);
+  assert.equal(paragraphs[0].sentenceIndex, undefined);
 });
 
 await test('measureText：字数与时长估算', () => {
@@ -324,7 +362,7 @@ await test('OpenAI 兼容：401 鉴权失败给出可操作提示', async () => 
       (error) => error instanceof TranslationError && error.code === 'AI_AUTH' && /API Key/.test(error.message) && /Incorrect API key/.test(error.message)
     );
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await closeMockServer(server);
   }
 });
 
@@ -339,12 +377,11 @@ await test('OpenAI 兼容：请求可以在进行中被 AbortSignal 取消', asy
     setTimeout(() => controller.abort(), 80);
     await assert.rejects(() => pending, (error) => error && error.name === 'AbortError');
   } finally {
-    server.closeAllConnections?.();
-    await new Promise((resolve) => server.close(resolve));
+    await closeMockServer(server);
   }
 });
 
-await new Promise((resolve) => gateway.close(resolve));
+await closeMockServer(gateway);
 
 console.log('\n[预朗诵缓存键 / 分语言语速 / 同语言切分]');
 await test('makeAudioStorageKey：同文本、音色、语速稳定，任一变化生成新键', () => {
@@ -362,7 +399,7 @@ await test('分语言默认语速：读取、裁剪、旧设置迁移', () => {
   assert.deepEqual(defaults.languageRates, DEFAULT_LANGUAGE_RATES);
   assert.equal(defaults.autoRateByLanguage, true);
   assert.equal(defaults.autoPregen, true);
-  assert.deepEqual(defaults.notion, { token: '', targetType: 'database', targetId: '', attachAudio: true });
+  assert.deepEqual(defaults.notion, { token: '', targetType: 'database', targetId: '', attachAudio: true, vocabTargetId: '' });
 
   const custom = normalizeSettings({ languageRates: { zh: 0.8, en: 1.25, ja: 9, ko: '0.2', fr: 'abc' } });
   assert.equal(custom.languageRates.zh, 0.8);
@@ -381,7 +418,7 @@ await test('分语言默认语速：读取、裁剪、旧设置迁移', () => {
   assert.equal(legacy.autoPregen, false);
 
   const notion = normalizeSettings({ notion: { token: '  ntn_abc  ', targetType: 'page', targetId: ' abc ', attachAudio: false } });
-  assert.deepEqual(notion.notion, { token: 'ntn_abc', targetType: 'page', targetId: 'abc', attachAudio: false });
+  assert.deepEqual(notion.notion, { token: 'ntn_abc', targetType: 'page', targetId: 'abc', attachAudio: false, vocabTargetId: '' });
   assert.equal(normalizeSettings({ notion: { targetType: 'weird' } }).notion.targetType, 'database');
 });
 
@@ -640,7 +677,7 @@ await test('Notion：鉴权失败 / 对象不存在给出可操作的中文提�
   );
 });
 
-await new Promise((resolve) => notionServer.close(resolve));
+await closeMockServer(notionServer);
 
 console.log('\n[voices.js]');
 await test('voice groups：常用音色覆盖中英文并分组', () => {
@@ -682,6 +719,160 @@ await test('normalizeSettings：默认值、裁剪与容错', () => {
   assert.equal(clampRate(0.1), 0.5);
   assert.equal(normalizeBridgeUrl(''), 'http://127.0.0.1:8765');
   assert.ok(AI_PRESETS.some((p) => p.id === 'deepseek'));
+  // 朗读粒度：默认按段，可切逐句，非法值回退按段。
+  assert.equal(defaults.granularity, 'paragraph');
+  assert.equal(normalizeSettings({ granularity: 'sentence' }).granularity, 'sentence');
+  assert.equal(normalizeSettings({ granularity: 'word' }).granularity, 'paragraph');
+  // 语速转换：与 Edge TTS 百分比参数一致。
+  assert.equal(toEdgeRate(1), '+0%');
+  assert.equal(toEdgeRate(1.25), '+25%');
+  assert.equal(toEdgeRate(0.8), '-20%');
+  assert.equal(toEdgeRate(5), '+100%');
+  // 分语言默认音色：7 种语言各有默认值，旧设置中的 voiceZh / voiceEn 自动迁移。
+  assert.equal(defaults.languageVoices.zh, defaults.voiceZh);
+  assert.equal(defaults.languageVoices.en, defaults.voiceEn);
+  assert.equal(defaults.languageVoices.ja, 'ja-JP-NanamiNeural');
+  assert.equal(defaults.languageVoices.es, 'es-ES-ElviraNeural');
+  const customVoices = normalizeSettings({ voiceZh: 'zh-CN-YunxiNeural', languageVoices: { ja: 'ja-JP-KeitaNeural' } });
+  assert.equal(customVoices.voiceZh, 'zh-CN-YunxiNeural');
+  assert.equal(customVoices.languageVoices.zh, 'zh-CN-YunxiNeural');
+  assert.equal(customVoices.languageVoices.ja, 'ja-JP-KeitaNeural');
+  assert.equal(customVoices.languageVoices.en, defaults.voiceEn);
+  assert.equal(customVoices.voiceEn, customVoices.languageVoices.en);
+});
+
+
+
+console.log('\n[prefetch.js]');
+await test('预朗诵重试策略：可重试错误与退避时间', () => {
+  assert.equal(isRetryablePrefetchError({ code: 'BRIDGE_OFFLINE' }), true);
+  assert.equal(isRetryablePrefetchError({ code: 'TTS_NO_AUDIO' }), true);
+  assert.equal(isRetryablePrefetchError({ code: 'TTS_TIMEOUT' }), true);
+  assert.equal(isRetryablePrefetchError({ status: 429 }), true);
+  assert.equal(isRetryablePrefetchError({ status: 503 }), true);
+  assert.equal(isRetryablePrefetchError({ status: 400, code: 'INVALID_PARAM' }), false);
+  assert.equal(isRetryablePrefetchError({ status: 401 }), false);
+  assert.equal(prefetchBackoffMs(1), 700);
+  assert.equal(prefetchBackoffMs(2), 1800);
+  assert.equal(prefetchBackoffMs(9), 1800);
+});
+
+console.log('\n[english.js]');
+await test('normalizeEnglishKey：大小写、标点、撇号与空格归一', () => {
+  assert.equal(normalizeEnglishKey('  Make a Decision! '), 'make a decision');
+  assert.equal(normalizeEnglishKey('Don’t   give up'), "don't give up");
+  assert.equal(normalizeEnglishKey('well-known'), 'well known');
+  assert.equal(normalizeEnglishKey('...'), '');
+});
+
+await test('英语学习历史：陌生 → 复习 → 已掌握，并合并 Notion 历史词', () => {
+  let history = createEmptyHistory();
+  const analysis = {
+    phrases: [{ text: 'make a decision', meaning: '做决定', example: 'She made a decision.', level: 'b1' }],
+    words: [{ word: 'tide', meaning: '潮水', level: 'B2' }, { word: 'skim', meaning: '略读' }]
+  };
+  const first = annotateCandidates(analysis, history);
+  assert.equal(first.length, 3);
+  assert.ok(first.every((item) => item.status === 'new'));
+  assert.equal(first[0].kind, 'phrase');
+  assert.equal(first[0].level, 'B1');
+
+  history = recordAnalysisInHistory(history, first, { sourceTitle: 'Test Article' });
+  assert.equal(Object.keys(history.words).length, 3);
+  assert.equal(history.words.tide.seenCount, 1);
+
+  const second = annotateCandidates(analysis, history);
+  assert.ok(second.every((item) => item.status === 'review'));
+  assert.equal(second.find((item) => item.key === 'tide').exposures, 2);
+
+  history.words.tide.status = 'known';
+  const third = annotateCandidates(analysis, history);
+  assert.equal(third.find((item) => item.key === 'tide').status, 'known');
+  assert.equal(third.find((item) => item.key === 'skim').status, 'review');
+
+  const merged = mergeNotionWordsIntoHistory(history, ['make a decision', 'reluctant']);
+  assert.equal(merged.words.reluctant.status, 'learning');
+  assert.equal(merged.words.reluctant.cardCount, 1);
+  assert.equal(merged.words.tide.status, 'known');
+  assert.equal(summarizeHistory(merged).mastered.includes('tide'), true);
+  assert.equal(summarizeHistory(merged).learning.includes('reluctant'), true);
+
+  history = recordCardsSaved(history, [third[1], third[2]], { sourceTitle: 'Test Article' });
+  assert.equal(history.words.skim.cardCount, 1);
+  assert.equal(history.words.skim.status, 'learning');
+  assert.equal(history.words.tide.status, 'known');
+});
+
+await test('buildEnglishPrompt / parseEnglishAnalysis：提示词包含历史与 JSON 结构，解析容错', () => {
+  const history = recordAnalysisInHistory(createEmptyHistory(), [
+    { text: 'tide', kind: 'word', meaning: '潮水' },
+    { text: 'make a decision', kind: 'phrase', meaning: '做决定' }
+  ]);
+  history.words.tide.status = 'known';
+  const prompt = buildEnglishPrompt({ text: 'Information pours in like a tide.', history, level: 'b2' });
+  assert.ok(prompt.system.includes('JSON'));
+  assert.ok(prompt.user.includes('CEFR B2'));
+  assert.ok(prompt.user.includes('tide'));
+  assert.ok(prompt.user.includes('make a decision'));
+
+  const parsed = parseEnglishAnalysis('```json\n{"phrases":[{"text":"make a decision","meaning":"做决定","level":"b1"}],"words":[{"word":"reluctant","phonetic":"/rɪˈlʌktənt/","meaning":"不情愿的","level":"C2"}]}\n```');
+  assert.equal(parsed.phrases.length, 1);
+  assert.equal(parsed.phrases[0].level, 'B1');
+  assert.equal(parsed.words[0].phonetic, '/rɪˈlʌktənt/');
+  assert.equal(parsed.words[0].partOfSpeech, '');
+  // 去重与空项过滤
+  const dedup = parseEnglishAnalysis('{"phrases":[{"text":"make a decision"},{"text":"Make a Decision!"}],"words":[{"word":""},{"word":"tide"}]}');
+  assert.equal(dedup.phrases.length, 1);
+  assert.equal(dedup.words.length, 1);
+  assert.throws(() => parseEnglishAnalysis('not json at all'), /JSON/);
+  assert.throws(() => parseEnglishAnalysis('{"phrases":[],"words":[]}'), /没有返回/);
+});
+
+await test('callEnglishAnalysis：OpenAI 兼容请求与错误映射', async () => {
+  const originalFetch = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, body: JSON.parse(init.body), headers: init.headers };
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"phrases":[{"text":"make a decision","meaning":"做决定"}],"words":[{"word":"tide","meaning":"潮水"}]}' } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const result = await callEnglishAnalysis({
+      settings: normalizeSettings({ openai: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', apiKey: '' } }),
+      text: 'Information pours in like a tide.', history: createEmptyHistory(), level: 'B1'
+    });
+    assert.equal(result.phrases.length, 1);
+    assert.equal(result.words[0].text, 'tide');
+    assert.equal(captured.url, 'http://127.0.0.1:11434/v1/chat/completions');
+    assert.equal(captured.body.model, 'qwen2.5:7b');
+    assert.equal(captured.body.messages.length, 2);
+    assert.equal(captured.headers.Authorization, undefined);
+
+    await assert.rejects(
+      () => callEnglishAnalysis({ settings: normalizeSettings({ openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '' } }), text: 'Hello world.', history: createEmptyHistory() }),
+      /还没有配置 AI 大模型/
+    );
+    await assert.rejects(
+      () => callEnglishAnalysis({ settings: normalizeSettings({ openai: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' } }), text: '你好，世界。', history: createEmptyHistory() }),
+      /英文内容/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+await test('buildVocabCardBlocks：例句、AI 解析、来源链接与间隔复习清单', () => {
+  const blocks = buildVocabCardBlocks({
+    text: 'make a decision', meaning: '做决定', example: 'She made a decision to listen.',
+    note: '搭配：make / reach a decision', reason: '高频搭配', status: 'new'
+  }, { title: 'Test Article', url: 'https://example.com/post' });
+  const types = blocks.map((block) => block.type);
+  assert.deepEqual(types.slice(0, 2), ['quote', 'paragraph']);
+  assert.ok(types.includes('bulleted_list_item'));
+  assert.ok(types.includes('heading_3'));
+  assert.equal(types.filter((type) => type === 'to_do').length, 3);
+  const sourceBlock = blocks.find((block) => block.type === 'bulleted_list_item');
+  assert.ok(sourceBlock.bulleted_list_item.rich_text.some((item) => item.text && item.text.link && item.text.link.url === 'https://example.com/post'));
+  assert.ok(blocks.filter((block) => block.type === 'to_do').every((block) => block.to_do.checked === false));
 });
 
 console.log(`\n结果：${passed} 项通过，${failures.length} 项失败`);

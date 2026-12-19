@@ -173,7 +173,26 @@ async def _synthesize_async(text: str, voice: str, rate: str, pitch: str) -> byt
 
 
 def synthesize(text: str, voice: str, rate: str, pitch: str) -> bytes:
-    return asyncio.run(_with_timeout(_synthesize_async(text, voice, rate, pitch), 35))
+    """调用 Edge TTS 合成音频；对网络抖动 / 偶发无音频做一次自动重试，提升可用性。"""
+    attempts = 2
+    last_error: Optional[BaseException] = None
+    for attempt in range(attempts):
+        try:
+            audio = asyncio.run(_with_timeout(_synthesize_async(text, voice, rate, pitch), 22))
+            if audio:
+                return audio
+            last_error = RuntimeError("No audio was received.")
+        except Exception as exc:  # noqa: BLE001 - 统一交给上层 friendly_tts_error 映射
+            last_error = exc
+            lowered = (type(exc).__name__ + " " + str(exc)).lower()
+            # 明显的参数 / 音色错误不重试，避免无意义等待
+            if any(token in lowered for token in ("invalid", "unsupported", "not found", "400")):
+                break
+        if attempt < attempts - 1:
+            time.sleep(0.45)
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("No audio was received.")
 
 
 def normalize_rate(value: Any) -> str:

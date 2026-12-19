@@ -40,23 +40,36 @@ export const LANGUAGE_RATE_OPTIONS = [
 
 export const DEFAULT_LANGUAGE_RATES = { zh: 1, en: 1, ja: 1, ko: 1, fr: 1, de: 1, es: 1 };
 
+export const DEFAULT_LANGUAGE_VOICES = {
+  zh: DEFAULT_VOICE_ZH,
+  en: DEFAULT_VOICE_EN,
+  ja: 'ja-JP-NanamiNeural',
+  ko: 'ko-KR-SunHiNeural',
+  fr: 'fr-FR-YvetteNeural',
+  de: 'de-DE-TanjaNeural',
+  es: 'es-ES-ElviraNeural'
+};
+
 export const DEFAULT_NOTION = {
   token: '',
   targetType: 'database',
   targetId: '',
-  attachAudio: true
+  attachAudio: true,
+  vocabTargetId: ''
 };
 
 export const DEFAULT_SETTINGS = {
   bridgeUrl: 'http://127.0.0.1:8765',
   voiceZh: DEFAULT_VOICE_ZH,
   voiceEn: DEFAULT_VOICE_EN,
+  languageVoices: { ...DEFAULT_LANGUAGE_VOICES },
   voice: DEFAULT_VOICE_ZH,
   rate: 1.0,
   languageRates: { ...DEFAULT_LANGUAGE_RATES },
   autoRateByLanguage: true,
   autoPregen: true,
   autoVoice: true,
+  granularity: 'paragraph',
   provider: 'auto',
   openai: { ...DEFAULT_OPENAI },
   customPrompt: '',
@@ -76,6 +89,12 @@ export function clampRate(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return 1.0;
   return Math.round(Math.min(2, Math.max(0.5, number)) * 100) / 100;
+}
+
+/** 语速转 Edge TTS 的百分比参数：1.0 → +0%，1.25 → +25%，0.8 → -20%。 */
+export function toEdgeRate(rate) {
+  const percent = Math.round((clampRate(rate) - 1) * 100);
+  return `${percent >= 0 ? '+' : ''}${percent}%`;
 }
 
 export function normalizeBridgeUrl(value) {
@@ -106,16 +125,27 @@ export function normalizeSettings(input) {
     const value = rawRates ? rawRates[lang] : undefined;
     languageRates[lang] = value === undefined || value === null || value === '' ? legacyRate : clampRate(value);
   });
+  const rawLanguageVoices = raw.languageVoices && typeof raw.languageVoices === 'object' ? raw.languageVoices : {};
+  const legacyVoiceZh = typeof raw.voiceZh === 'string' && raw.voiceZh ? raw.voiceZh : DEFAULT_SETTINGS.voiceZh;
+  const legacyVoiceEn = typeof raw.voiceEn === 'string' && raw.voiceEn ? raw.voiceEn : DEFAULT_SETTINGS.voiceEn;
+  const languageVoices = {};
+  LANGUAGE_RATE_OPTIONS.forEach(({ lang }) => {
+    const fallback = lang === 'zh' ? legacyVoiceZh : (lang === 'en' ? legacyVoiceEn : DEFAULT_LANGUAGE_VOICES[lang]);
+    const value = rawLanguageVoices[lang];
+    languageVoices[lang] = typeof value === 'string' && value.trim() ? value.trim() : fallback;
+  });
   return {
     bridgeUrl: normalizeBridgeUrl(raw.bridgeUrl),
-    voiceZh: typeof raw.voiceZh === 'string' && raw.voiceZh ? raw.voiceZh : DEFAULT_SETTINGS.voiceZh,
-    voiceEn: typeof raw.voiceEn === 'string' && raw.voiceEn ? raw.voiceEn : DEFAULT_SETTINGS.voiceEn,
+    voiceZh: languageVoices.zh,
+    voiceEn: languageVoices.en,
+    languageVoices,
     voice: typeof raw.voice === 'string' && raw.voice ? raw.voice : DEFAULT_SETTINGS.voice,
     rate: legacyRate,
     languageRates,
     autoRateByLanguage: raw.autoRateByLanguage !== false,
     autoPregen: raw.autoPregen !== false,
     autoVoice: raw.autoVoice !== false,
+    granularity: raw.granularity === 'sentence' ? 'sentence' : 'paragraph',
     provider,
     openai: {
       presetId,
@@ -131,7 +161,8 @@ export function normalizeSettings(input) {
       token: typeof notionRaw.token === 'string' ? notionRaw.token.trim() : '',
       targetType: notionRaw.targetType === 'page' ? 'page' : 'database',
       targetId: typeof notionRaw.targetId === 'string' ? notionRaw.targetId.trim() : '',
-      attachAudio: notionRaw.attachAudio !== false
+      attachAudio: notionRaw.attachAudio !== false,
+      vocabTargetId: typeof notionRaw.vocabTargetId === 'string' ? notionRaw.vocabTargetId.trim() : ''
     }
   };
 }

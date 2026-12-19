@@ -412,3 +412,210 @@ export async function notionSaveExcerpt({
     audioCount: files.length
   };
 }
+
+// ---------------------------------------------------------------------------
+// 英语学习：词卡数据库、历史词查询与词卡保存
+// ---------------------------------------------------------------------------
+export const VOCAB_LEVEL_OPTIONS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+
+/** 在父页面下新建「声译词卡」数据库（单词 / 短语、释义、例句、AI 解析、间隔复习字段）。 */
+export async function notionCreateVocabDatabase(config, parentPageInput = '', { signal = null, baseUrl = NOTION_API_BASE } = {}) {
+  const token = String((config && config.token) || '').trim();
+  if (!token) throw new NotionError('请先填写 Notion Integration Token。', 'NOTION_CONFIG');
+  const parentPageId = normalizeNotionId(parentPageInput || (config && config.vocabParentId) || (config && config.targetId));
+  if (!parentPageId) {
+    throw new NotionError('请先在设置里粘贴一个已连接集成的 Notion 父页面链接或 32 位页面 ID，再新建词卡库。', 'NOTION_CONFIG');
+  }
+  const database = await notionRequest({ token, baseUrl }, '/databases', {
+    method: 'POST',
+    signal,
+    body: {
+      parent: { type: 'page_id', page_id: parentPageId },
+      title: toRichText('声译词卡', 100),
+      properties: {
+        '词卡': { title: {} },
+        '类型': { select: { options: [
+          { name: '短语', color: 'blue' },
+          { name: '单词', color: 'green' }
+        ] } },
+        '释义': { rich_text: {} },
+        '音标': { rich_text: {} },
+        '词性': { rich_text: {} },
+        '例句': { rich_text: {} },
+        'AI 解析': { rich_text: {} },
+        '级别': { select: { options: VOCAB_LEVEL_OPTIONS.map((name) => ({ name })) } },
+        '状态': { select: { options: [
+          { name: '新词', color: 'red' },
+          { name: '学习中', color: 'yellow' },
+          { name: '已掌握', color: 'green' }
+        ] } },
+        '来源': { rich_text: {} },
+        '来源链接': { url: {} },
+        '首次遇到': { date: {} },
+        '最近出现': { date: {} },
+        '出现次数': { number: { format: 'number' } },
+        '复习检查': { checkbox: {} }
+      }
+    }
+  });
+  const id = String((database && database.id) || '').replace(/-/g, '').toLowerCase();
+  return {
+    id,
+    url: (database && database.url) || `https://www.notion.so/${id}`,
+    title: '声译词卡'
+  };
+}
+
+function pagePlainTitle(page) {
+  const props = (page && page.properties) || {};
+  const title = Object.values(props).find((prop) => prop && prop.type === 'title');
+  return title ? richTextPlain(title.title) : '';
+}
+
+/** 读取词卡库中已经存在的词条（用于把 Notion 里的历史词并入本地学习记录，最多 300 条）。 */
+export async function notionFetchVocabWords(config, { signal = null, baseUrl = NOTION_API_BASE, maxPages = 3 } = {}) {
+  const token = String((config && config.token) || '').trim();
+  const targetId = normalizeNotionId(config && config.vocabTargetId);
+  if (!token || !targetId) return { ok: false, words: [], reason: 'NOT_CONFIGURED' };
+  const words = [];
+  let cursor = null;
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+    throwIfAborted(signal);
+    const body = { page_size: 100 };
+    if (cursor) body.start_cursor = cursor;
+    const data = await notionRequest({ token, baseUrl }, `/databases/${targetId}/query`, { method: 'POST', body, signal });
+    const results = Array.isArray(data && data.results) ? data.results : [];
+    results.forEach((page) => {
+      const title = pagePlainTitle(page).trim();
+      if (title) words.push(title);
+    });
+    if (!data || !data.has_more || !data.next_cursor) break;
+    cursor = data.next_cursor;
+  }
+  return { ok: true, words: Array.from(new Set(words)), targetId };
+}
+
+/** 纯函数：构建一张词卡的 Notion 子块（例句、AI 解析、来源、间隔复习清单）。 */
+export function buildVocabCardBlocks(card, source = {}) {
+  const item = card && typeof card === 'object' ? card : {};
+  const text = clipTitle(String(item.text || '').trim(), 1800);
+  const example = clipTitle(String(item.example || '').trim(), 1800);
+  const noteParts = [];
+  if (item.note) noteParts.push(String(item.note).trim());
+  if (item.reason) noteParts.push(`筛选理由：${String(item.reason).trim()}`);
+  if (item.collocations) noteParts.push(`常见搭配：${String(item.collocations).trim()}`);
+  const note = clipTitle(noteParts.filter(Boolean).join('\n'), 1800);
+  const blocks = [];
+  if (example) {
+    blocks.push({
+      object: 'block', type: 'quote',
+      quote: { rich_text: toRichText(example, 1800) }
+    });
+  }
+  if (note) {
+    blocks.push({
+      object: 'block', type: 'paragraph',
+      paragraph: { rich_text: toRichText(note, 1800) }
+    });
+  }
+  const sourceName = clipTitle([String(source.title || '').trim(), String(source.site || '').trim()].filter(Boolean).join(' · '), 300);
+  if (sourceName || isHttpUrl(source.url)) {
+    const sourceRich = [];
+    if (sourceName) sourceRich.push({ type: 'text', text: { content: `来源：${sourceName.slice(0, 1200)}` } });
+    if (isHttpUrl(source.url)) {
+      sourceRich.push({
+        type: 'text',
+        text: {
+          content: sourceName ? ' · 原文链接 ↗' : '原文链接 ↗',
+          link: { url: String(source.url).trim() }
+        }
+      });
+    }
+    blocks.push({
+      object: 'block', type: 'bulleted_list_item',
+      bulleted_list_item: { rich_text: sourceRich.slice(0, 100) }
+    });
+  }
+  const reviewSteps = [
+    '今天：遮住释义，用例句口头复述一遍',
+    '1–3 天后：只看词卡正面，说出释义与搭配',
+    '7 天后：把这个词写进自己的 3 个新句子'
+  ];
+  blocks.push({
+    object: 'block', type: 'heading_3',
+    heading_3: { rich_text: toRichText(`间隔复习 · ${text.slice(0, 40)}`, 200) }
+  });
+  reviewSteps.forEach((step) => {
+    blocks.push({
+      object: 'block', type: 'to_do',
+      to_do: { rich_text: toRichText(step, 400), checked: false }
+    });
+  });
+  return blocks;
+}
+
+/**
+ * 把 AI 分析出的短语 / 单词写进「声译词卡」数据库。
+ * cards 每项：{ text, kind: 'phrase'|'word', meaning, phonetic, partOfSpeech, example, note, level, status, exposures }
+ */
+export async function notionSaveVocabCards({
+  config,
+  cards,
+  source = {},
+  signal = null,
+  onProgress = null,
+  baseUrl = NOTION_API_BASE
+}) {
+  const token = String((config && config.token) || '').trim();
+  const targetId = normalizeNotionId(config && config.vocabTargetId);
+  if (!token) throw new NotionError('还不满足保存条件：请先在设置 → Notion 填写 Integration Token。', 'NOTION_CONFIG');
+  if (!targetId) throw new NotionError('还没有词卡数据库：请到设置 → Notion 填写词卡数据库链接，或用父页面新建「声译词卡」。', 'NOTION_CONFIG');
+  const list = Array.isArray(cards) ? cards.filter((card) => card && String(card.text || '').trim()) : [];
+  if (!list.length) throw new NotionError('没有选中的词卡可保存。', 'NOTION_EMPTY');
+
+  const nowIso = new Date().toISOString();
+  const urls = [];
+  for (let i = 0; i < list.length; i += 1) {
+    throwIfAborted(signal);
+    if (typeof onProgress === 'function') onProgress({ phase: 'save', done: i, total: list.length });
+    const card = list[i];
+    const kindLabel = card.kind === 'phrase' ? '短语' : '单词';
+    const statusMap = { new: '新词', review: '学习中', known: '已掌握', learning: '学习中' };
+    const statusLabel = statusMap[card.status] || '新词';
+    const properties = {
+      '词卡': { title: toRichText(clipTitle(card.text, 1800), 1800) },
+      '类型': { select: { name: kindLabel } },
+      '释义': { rich_text: toRichText(clipTitle(card.meaning || '', 1800), 1800) },
+      '音标': { rich_text: toRichText(clipTitle(card.phonetic || '', 400), 400) },
+      '词性': { rich_text: toRichText(clipTitle(card.partOfSpeech || '', 200), 200) },
+      '例句': { rich_text: toRichText(clipTitle(card.example || '', 1800), 1800) },
+      'AI 解析': { rich_text: toRichText(clipTitle(card.note || '', 1800), 1800) },
+      '状态': { select: { name: statusLabel } },
+      '来源': { rich_text: toRichText(clipTitle(source.title || '', 1800), 1800) },
+      '首次遇到': { date: { start: card.firstSeenAt ? new Date(card.firstSeenAt).toISOString() : nowIso } },
+      '最近出现': { date: { start: nowIso } },
+      '出现次数': { number: Math.max(1, Number(card.exposures) || 1) },
+      '复习检查': { checkbox: false }
+    };
+    if (card.level && VOCAB_LEVEL_OPTIONS.includes(String(card.level).toUpperCase())) {
+      properties['级别'] = { select: { name: String(card.level).toUpperCase() } };
+    }
+    if (isHttpUrl(source.url)) properties['来源链接'] = { url: String(source.url).trim() };
+    const children = buildVocabCardBlocks(card, source);
+    const page = await notionRequest({ token, baseUrl }, '/pages', {
+      method: 'POST',
+      signal,
+      body: { parent: { database_id: targetId }, properties, children }
+    });
+    const pageId = String((page && page.id) || '').replace(/-/g, '').toLowerCase();
+    urls.push((page && page.url) || `https://www.notion.so/${pageId}`);
+  }
+  if (typeof onProgress === 'function') onProgress({ phase: 'save', done: list.length, total: list.length });
+  return {
+    ok: true,
+    count: list.length,
+    urls,
+    targetId,
+    databaseUrl: `https://www.notion.so/${targetId}`
+  };
+}

@@ -1,0 +1,345 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-12-19T19:40:00.000Z" agent="shengyi-build-diagrams" version="24.7.17" type="device">
+  <diagram id="overview" name="1. 总体架构与模块依赖">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="1020" background="#F5F8FB" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="c1" value="声译 v1.2.0 · 总体架构与模块依赖" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=26;fontStyle=1;fontColor=#102A3C;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="40" y="22" width="1350" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" value="Chrome 扩展（Manifest V3）的六类运行上下文 + 本地语音桥 + 可选外部服务；箭头表示主要调用 / 消息方向" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=13;fontColor=#5C7385;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="42" y="62" width="1400" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="p_entry" value="用户入口" style="rounded=1;whiteSpace=wrap;html=1;arcSize=50;fillColor=#DDF5FC;strokeColor=#7CCBE0;fontColor=#0B5B70;fontFamily=Helvetica;fontSize=11;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="94" width="150" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="e_panel" value="&lt;b&gt;侧边栏 / 欢迎页&lt;/b&gt;&lt;br&gt;翻译 · 设置 · 摘抄 · 缓存管理 · 使用指南" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=center;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="66" y="128" width="274" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="e_toolbar" value="&lt;b&gt;工具栏图标&lt;/b&gt;&lt;br&gt;默认：原文朗读（选区优先）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=center;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="430" y="128" width="230" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="e_menu" value="&lt;b&gt;右键菜单&lt;/b&gt;&lt;br&gt;原文标注 / 侧栏 / 翻译 / 摘抄" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=center;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="680" y="128" width="260" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="ext_container" value="" style="rounded=1;whiteSpace=wrap;html=1;arcSize=5;dashed=1;dashPattern=6 4;fillColor=#F9FCFE;strokeColor=#B8CCDA;fontColor=#33556B;fontFamily=Helvetica;fontSize=13;fontStyle=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="210" width="1110" height="704" as="geometry" />
+        </mxCell>
+        <mxCell id="ext_label" value="Chrome 扩展（extension/） · 本地脚本、无构建" style="text;html=1;strokeColor=none;fillColor=none;whiteSpace=wrap;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontColor=#33556B;fontStyle=1;align=right;" vertex="1" parent="1">
+          <mxGeometry x="776" y="218" width="350" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="sw" value="&lt;b&gt;Service Worker  background/service-worker.js&lt;/b&gt;&lt;br&gt;· 工具栏 / 右键菜单路由 · 待处理动作&lt;br&gt;· 消息路由：VB_PREFETCH_* / VB_PAGE_*&lt;br&gt;· 标签页关闭 / 跳转清理 · 唤醒续跑&lt;br&gt;· 子模块：prefetch.js · page-session.js" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="390" y="252" width="360" height="148" as="geometry" />
+        </mxCell>
+        <mxCell id="sidepanel" value="&lt;b&gt;Sidepanel 侧边栏  sidepanel/&lt;/b&gt;&lt;br&gt;· 状态机 · 朗读稿 / 逐句拆分 · 播放器&lt;br&gt;· 一键翻译（Provider 可扩展）&lt;br&gt;· Notion 摘抄 · 缓存管理对话框&lt;br&gt;· 设置：音色 / 语速 / 预朗诵 / AI" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="66" y="468" width="310" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="offscreen" value="&lt;b&gt;Offscreen 播放器&lt;/b&gt;&lt;br&gt;· offscreen/offscreen.js · 持有 Audio&lt;br&gt;· 内存 LRU → IndexedDB → 语音桥&lt;br&gt;· 按需合成 + 预取后 2 段&lt;br&gt;· VB_PAGE_EVENT 状态回传 SW" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="400" y="468" width="310" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="content" value="&lt;b&gt;Content Scripts（按需注入）&lt;/b&gt;&lt;br&gt;· extractor.js：可见性 + 语义容器打分提取&lt;br&gt;· page-reader.js：文本映射 + 原文朗读条&lt;br&gt;· page-reader.css：Custom Highlight 高亮&lt;br&gt;· 不修改网页正文 DOM、不常驻" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="740" y="468" width="340" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="libs" value="&lt;b&gt;共享纯逻辑模块  extension/lib/（Sidepanel / Offscreen / SW 按需 import）&lt;/b&gt;&lt;br&gt;text.js 分句 / 按段与逐句分块 / 语言检测　·　voices.js 28 个精选音色&lt;br&gt;settings.js 设置模型 + toEdgeRate　·　audio-cache.js 缓存 + 元数据&lt;br&gt;providers.js 翻译注册表（内置 / MyMemory / OpenAI）　·　notion.js Notion API" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="66" y="660" width="620" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="rules" value="&lt;b&gt;通信与状态规则&lt;/b&gt;&lt;br&gt;扩展页 / Offscreen ↔ SW：runtime 消息&lt;br&gt;SW ↔ 内容脚本：chrome.tabs.sendMessage&lt;br&gt;会话 / 任务：storage.session（SW 重启可恢复）&lt;br&gt;音频缓存：IndexedDB · 设置 / 译文：storage.local" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="704" y="660" width="416" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="legend1" value="数据流：实线 = 运行时调用 / 消息；虚线 = 共享依赖或按需读取。" style="text;html=1;strokeColor=none;fillColor=none;whiteSpace=wrap;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontColor=#5C7385;fontStyle=0;" vertex="1" parent="1">
+          <mxGeometry x="66" y="790" width="1060" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="legend2" value="安全边界：仅注入本地脚本；网页文本均以 textContent 写入；语音桥只监听 127.0.0.1 并校验 Origin。" style="text;html=1;strokeColor=none;fillColor=none;whiteSpace=wrap;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontColor=#5C7385;fontStyle=0;" vertex="1" parent="1">
+          <mxGeometry x="66" y="814" width="1060" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="legend3" value="版本：v1.2.0　·　Manifest V3　·　Chrome 116+（offscreen / CSS Custom Highlight API）　·　源码：extension/ · bridge/ · tests/ · docs/" style="text;html=1;strokeColor=none;fillColor=none;whiteSpace=wrap;align=left;verticalAlign=middle;fontFamily=Helvetica;fontSize=11.5;fontColor=#5C7385;fontStyle=0;" vertex="1" parent="1">
+          <mxGeometry x="66" y="838" width="1060" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="p_right" value="浏览器能力与外部依赖" style="rounded=1;whiteSpace=wrap;html=1;arcSize=50;fillColor=#DDF5FC;strokeColor=#7CCBE0;fontColor=#0B5B70;fontFamily=Helvetica;fontSize=11;fontStyle=1;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="94" width="210" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="platform" value="&lt;b&gt;Chrome 平台能力&lt;/b&gt;&lt;br&gt;chrome.storage.local / session&lt;br&gt;chrome.tabs / sidePanel / scripting&lt;br&gt;chrome.offscreen（后台音频）&lt;br&gt;chrome.contextMenus" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF2FF;strokeColor=#7C8CF8;strokeWidth=1.5;fontColor=#1E2A5A;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="210" width="270" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="bridge" value="&lt;b&gt;本地语音桥  bridge/server.py&lt;/b&gt;&lt;br&gt;127.0.0.1:8765 · Edge TTS&lt;br&gt;POST /synthesize · GET /health /voices&lt;br&gt;校验 Host + Origin（仅扩展来源）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFF3E6;strokeColor=#E6A23C;strokeWidth=1.5;fontColor=#5A3A12;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="420" width="270" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="external" value="&lt;b&gt;外部服务（按需 / 可选）&lt;/b&gt;&lt;br&gt;Edge TTS 在线朗读（经本地语音桥）&lt;br&gt;翻译：Chrome 内置 / MyMemory / AI 兼容接口&lt;br&gt;Notion API：摘抄、文件上传" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFF3E6;strokeColor=#E6A23C;strokeWidth=1.5;fontColor=#5A3A12;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="562" width="270" height="148" as="geometry" />
+        </mxCell>
+        <mxCell id="idb" value="&lt;b&gt;IndexedDB 语音缓存&lt;/b&gt;&lt;br&gt;shengyi-audio-v1 · 500 条 / 60 MB&lt;br&gt;key = 音色 | 语速 | 长度 | 双哈希&lt;br&gt;SW / Offscreen / Sidepanel 共享" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF2FF;strokeColor=#7C8CF8;strokeWidth=1.5;fontColor=#1E2A5A;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1190" y="740" width="270" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="a1" value="打开 / 操作" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.2;exitY=1;exitDx=0;exitDy=0;entryX=0.16;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="e_panel" target="sidepanel">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a2" value="点击" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.43;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="e_toolbar" target="sw">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a3" value="菜单动作" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.12;exitY=1;exitDx=0;exitDy=0;entryX=0.92;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="e_menu" target="sw">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m1" value="runtime 消息" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;startArrow=block;startFill=1;startSize=6;exitX=0.08;exitY=1;exitDx=0;exitDy=0;entryX=0.7;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="sw" target="sidepanel">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="419" y="446" /><mxPoint x="283" y="446" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="m2" value="Offscreen 调度" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;startArrow=block;startFill=1;startSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="sw" target="offscreen">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m3" value="tabs / VB_PAGE_*" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;startArrow=block;startFill=1;startSize=6;exitX=0.92;exitY=1;exitDx=0;exitDy=0;entryX=0.45;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="sw" target="content">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="721" y="446" /><mxPoint x="893" y="446" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="m4" value="imports" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7A93A6;strokeWidth=1.4;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=0.45;exitY=1;exitDx=0;exitDy=0;entryX=0.15;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="sidepanel" target="libs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="m5" value="imports" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7A93A6;strokeWidth=1.4;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=0.55;exitY=1;exitDx=0;exitDy=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="offscreen" target="libs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#5B74C8;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.085;exitDx=0;exitDy=0;entryX=0;entryY=0.35;entryDx=0;entryDy=0;" edge="1" parent="1" source="ext_container" target="platform">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#C77A18;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.37;exitDx=0;exitDy=0;entryX=0;entryY=0.45;entryDx=0;entryDy=0;" edge="1" parent="1" source="ext_container" target="bridge">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#C77A18;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=1;exitY=0.57;exitDx=0;exitDy=0;entryX=0;entryY=0.4;entryDx=0;entryDy=0;" edge="1" parent="1" source="ext_container" target="external">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#5B74C8;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.82;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="ext_container" target="idb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="x5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#C77A18;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="bridge" target="external">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="inline-flow" name="2. 原文朗读与逐句标注">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="1000" background="#F5F8FB" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="c1" value="原文朗读与逐句标注 · 端到端数据流" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=26;fontStyle=1;fontColor=#102A3C;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="40" y="22" width="1350" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" value="点击工具栏图标即可在原文中朗读；不打开侧边栏，网页只增加 Shadow DOM 朗读条与 CSS 高亮，不改写正文节点" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=13;fontColor=#5C7385;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="42" y="62" width="1400" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="lane1" value="① 触发与任务准备" style="rounded=1;whiteSpace=wrap;html=1;arcSize=5;dashed=1;dashPattern=6 4;fillColor=#F9FCFE;strokeColor=#B8CCDA;fontColor=#33556B;fontFamily=Helvetica;fontSize=13;fontStyle=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="104" width="320" height="760" as="geometry" />
+        </mxCell>
+        <mxCell id="lane2" value="② 原文标注层  content/page-reader.js" style="rounded=1;whiteSpace=wrap;html=1;arcSize=5;dashed=1;dashPattern=6 4;fillColor=#F9FCFE;strokeColor=#B8CCDA;fontColor=#33556B;fontFamily=Helvetica;fontSize=13;fontStyle=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="390" y="104" width="360" height="760" as="geometry" />
+        </mxCell>
+        <mxCell id="lane3" value="③ 后台播放与状态总线  SW + Offscreen" style="rounded=1;whiteSpace=wrap;html=1;arcSize=5;dashed=1;dashPattern=6 4;fillColor=#F9FCFE;strokeColor=#B8CCDA;fontColor=#33556B;fontFamily=Helvetica;fontSize=13;fontStyle=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="780" y="104" width="350" height="760" as="geometry" />
+        </mxCell>
+        <mxCell id="lane4" value="④ 逐句切换与退出" style="rounded=1;whiteSpace=wrap;html=1;arcSize=5;dashed=1;dashPattern=6 4;fillColor=#F9FCFE;strokeColor=#B8CCDA;fontColor=#33556B;fontFamily=Helvetica;fontSize=13;fontStyle=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="1160" y="104" width="300" height="760" as="geometry" />
+        </mxCell>
+        <mxCell id="i_trigger" value="&lt;b&gt;用户触发&lt;/b&gt;&lt;br&gt;工具栏图标（有选区优先读选区）&lt;br&gt;右键「在原文中朗读并标注」&lt;br&gt;侧边栏素材卡「原文朗读」" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="64" y="150" width="272" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="i_sw_start" value="&lt;b&gt;SW · startInlineReading(tab)&lt;/b&gt;&lt;br&gt;判断受限页面（chrome:// / PDF / file / 商店）&lt;br&gt;受限 → 回退侧边栏；正常 → 继续" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="64" y="270" width="272" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="i_inject" value="&lt;b&gt;注入脚本并提取正文&lt;/b&gt;&lt;br&gt;insertCSS(page-reader.css)&lt;br&gt;executeScript(extractor.js, page-reader.js)&lt;br&gt;tabs.sendMessage VB_EXTRACT&lt;br&gt;优先选区 → 无选区回退整页正文" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="64" y="398" width="272" height="118" as="geometry" />
+        </mxCell>
+        <mxCell id="i_session" value="&lt;b&gt;建立朗读会话 pageSession&lt;/b&gt;&lt;br&gt;blocks / lang / source / truncated&lt;br&gt;granularity（按段 / 逐句）&lt;br&gt;voice / rate / bridgeUrl&lt;br&gt;→ chrome.storage.session 持久化" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="64" y="548" width="272" height="132" as="geometry" />
+        </mxCell>
+        <mxCell id="i_voice" value="&lt;b&gt;默认值选择&lt;/b&gt;&lt;br&gt;include: 原语言自动选音色与语速&lt;br&gt;autoVoice → 中文晓晓 / 英文 Aria&lt;br&gt;autoRateByLanguage → 对应语言默认语速&lt;br&gt;逐句 / 按段来自设置 granularity" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="64" y="712" width="272" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="i_init" value="&lt;b&gt;页面初始化 VB_PAGE_INIT&lt;/b&gt;&lt;br&gt;material（原文段落）· voices 列表&lt;br&gt;TreeWalker 可见文本 → 紧凑串&lt;br&gt;记录 字符 → (文本节点, 偏移) 映射" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="414" y="150" width="312" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="i_ui" value="&lt;b&gt;Shadow DOM 朗读条&lt;/b&gt;&lt;br&gt;播放 / 暂停 · 上一句 / 下一句 · 进度&lt;br&gt;按段 / 逐句 · 语速 · 音色&lt;br&gt;预存 x/y · 侧栏 · 收起 · 结束&lt;br&gt;独立样式，不污染网页 CSS" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="414" y="272" width="312" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="i_highlight" value="&lt;b&gt;原文高亮（不改正文 DOM）&lt;/b&gt;&lt;br&gt;rangeForChunk(blockIndex, sentenceIndex)&lt;br&gt;CSS.highlights.set('shengyi-current')&lt;br&gt;已读片段累积到 'shengyi-read'（≤160）&lt;br&gt;当前段 / 句自动滚入视野" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EAF7EF;strokeColor=#38A169;strokeWidth=1.5;fontColor=#1E4D34;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="414" y="414" width="312" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="i_interact" value="&lt;b&gt;页面交互 → VB_PAGE_REQUEST&lt;/b&gt;&lt;br&gt;player: toggle / prev / next / seek&lt;br&gt;setRate / setVoice / setGranularity&lt;br&gt;openSidePanel · stop&lt;br&gt;收起仅隐藏控制区，高亮继续" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="414" y="566" width="312" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="i_map" value="&lt;b&gt;定位策略与降级&lt;/b&gt;&lt;br&gt;段落按提取顺序依次匹配，句子在段内匹配&lt;br&gt;隐藏元素 / 导航 / 朗读条自身不参与映射&lt;br&gt;未命中时只更新朗读条，不清空已有高亮&lt;br&gt;不支持 Highlight API 时退化为仅显示控制条" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="414" y="704" width="312" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="i_route" value="&lt;b&gt;SW · dispatchPlayerOp&lt;/b&gt;&lt;br&gt;校验会话 · 归一化 index / rate / voice&lt;br&gt;setGranularity → buildReadingChunks(220)&lt;br&gt;setRate / setVoice 重载当前段（保留播放态）&lt;br&gt;seek / next 后把后 4 段提前预取" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="804" y="150" width="302" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="i_offscreen" value="&lt;b&gt;Offscreen · Audio 播放器&lt;/b&gt;&lt;br&gt;VB_OFFSCREEN_LOAD / CONTROL&lt;br&gt;内存 LRU（10）→ IndexedDB → 语音桥&lt;br&gt;prefetchNext：提前取后 2 段&lt;br&gt;失败 → error 返回网页显示中文提示&lt;br&gt;暂停 &gt;30s 被回收 → SW 自动重建" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="804" y="280" width="302" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="i_state" value="&lt;b&gt;状态回传 VB_PAGE_EVENT&lt;/b&gt;&lt;br&gt;loading / playing / currentIndex / chunk&lt;br&gt;error / time / duration&lt;br&gt;SW → 更新 pageSession + 转发 VB_PAGE_STATE&lt;br&gt;tabs.sendMessage → page-reader.js" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="804" y="428" width="302" height="116" as="geometry" />
+        </mxCell>
+        <mxCell id="i_cache" value="&lt;b&gt;音频来源优先级&lt;/b&gt;&lt;br&gt;1. 内存 LRU（每个上下文）&lt;br&gt;2. IndexedDB shengyi-audio-v1&lt;br&gt;3. POST /synthesize → 本地语音桥&lt;br&gt;命中缓存不访问语音桥（可离线播放）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="804" y="572" width="302" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="i_sidebar_sync" value="&lt;b&gt;与侧边栏播放互斥&lt;/b&gt;&lt;br&gt;原文播放开始 → runtime 广播 VB_PAGE_STARTED&lt;br&gt;侧边栏若在响 → 暂停自身播放器&lt;br&gt;侧边栏点击播放 → 发 stop 结束原文会话&lt;br&gt;避免两路音频同时出声" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="804" y="710" width="302" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="i_sentence" value="&lt;b&gt;逐句切换路径&lt;/b&gt;&lt;br&gt;点击「逐句」&lt;br&gt;→ setGranularity('sentence')&lt;br&gt;记录当前 blockIndex&lt;br&gt;→ buildReadingChunks(sentence)&lt;br&gt;→ Offscreen setQueue（保留播放态）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFF9DB;strokeColor=#D4A017;strokeWidth=1.5;fontColor=#5A4500;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1184" y="150" width="252" height="132" as="geometry" />
+        </mxCell>
+        <mxCell id="i_sentence_ui" value="&lt;b&gt;句级高亮&lt;/b&gt;&lt;br&gt;chunk = { text, blockIndex, sentenceIndex }&lt;br&gt;长句 &gt;220 字再切分，片段共享句序号&lt;br&gt;原文只高亮当前句；侧栏逐句模式按句拆分&lt;br&gt;翻译后读译文同样逐句生效" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1184" y="306" width="252" height="122" as="geometry" />
+        </mxCell>
+        <mxCell id="i_cleanup" value="&lt;b&gt;退出与清理&lt;/b&gt;&lt;br&gt;朗读条关闭 / stop&lt;br&gt;标签页关闭 / 刷新（onRemoved/onUpdated）&lt;br&gt;→ stopPageSession&lt;br&gt;→ Offscreen stop + VB_PAGE_TEARDOWN&lt;br&gt;→ 停止该标签页的后台预朗诵任务" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1184" y="456" width="252" height="138" as="geometry" />
+        </mxCell>
+        <mxCell id="i_errors" value="&lt;b&gt;失败与恢复&lt;/b&gt;&lt;br&gt;语音桥离线 → 「先启动语音桥」&lt;br&gt;提取过短 → 页面提示条 + 打开侧栏入口&lt;br&gt;Offscreen 缺失 → 用 session 当前段重建&lt;br&gt;SW 被回收 → 事件唤醒后继续" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1184" y="622" width="252" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="f1" value="点击 / 消息" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_trigger" target="i_sw_start">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f2" value="非受限页面" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_sw_start" target="i_inject">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f3" value="VB_EXTRACT ok" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_inject" target="i_session">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f4" value="VB_PAGE_INIT&lt;br&gt;(material, voices)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.78;exitDx=0;exitDy=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_inject" target="i_init">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="366" y="490" /><mxPoint x="366" y="174" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="f5" value="VB_OFFSCREEN_LOAD&lt;br&gt;+ VB_PAGE_STATE" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.3;exitDx=0;exitDy=0;entryX=0;entryY=0.3;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_session" target="i_route">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="374" y="588" /><mxPoint x="374" y="700" /><mxPoint x="770" y="700" /><mxPoint x="770" y="181" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="f6" value="按钮事件" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_ui" target="i_interact">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f7" value="VB_PAGE_REQUEST" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.72;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_interact" target="i_route">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="752" y="605" /><mxPoint x="752" y="225" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="f8" value="VB_OFFSCREEN_CONTROL" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_route" target="i_offscreen">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f9" value="播放 / 合成事件" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_offscreen" target="i_state">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f10" value="VB_PAGE_STATE&lt;br&gt;(当前段 / 句)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1F8F69;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.62;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_state" target="i_highlight">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="772" y="486" /><mxPoint x="772" y="491" /><mxPoint x="754" y="491" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="f11" value="状态同步&lt;br&gt;(控制条 / 进度 / 按钮)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1F8F69;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0;exitY=0.18;exitDx=0;exitDy=0;entryX=1;entryY=0.35;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_state" target="i_ui">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="752" y="449" /><mxPoint x="752" y="312" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="f13" value="setGranularity" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#B8860B;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0;exitY=0.3;exitDx=0;exitDy=0;entryX=0.82;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_sentence" target="i_route">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1150" y="190" /><mxPoint x="1150" y="110" /><mxPoint x="1052" y="110" /><mxPoint x="1052" y="142" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="f14" value="Queued → 新 chunk 回传" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#B8860B;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_sentence" target="i_sentence_ui">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f15" value="停止 / 销毁" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#B85C5C;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.78;entryDx=0;entryDy=0;" edge="1" parent="1" source="i_cleanup" target="i_state">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1148" y="525" /><mxPoint x="1148" y="518" /></Array></mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="prefetch-cache" name="3. 后台预朗诵与缓存管理">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="1000" background="#F5F8FB" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="c1" value="后台分段预朗诵与缓存管理 · 流程与状态" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=26;fontStyle=1;fontColor=#102A3C;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="40" y="22" width="1350" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" value="预朗诵任务在 Service Worker 中按批执行、可续跑、可停止；缓存管理让用户按音色 / 语言筛选并逐条选择删除" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=13;fontColor=#5C7385;fontFamily=Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="42" y="62" width="1400" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="panel_a" value="A. 后台分段预朗诵（Service Worker · 不依赖侧边栏是否打开）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=5;dashed=1;dashPattern=6 4;fillColor=#F9FCFE;strokeColor=#B8CCDA;fontColor=#33556B;fontFamily=Helvetica;fontSize=13;fontStyle=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="102" width="1420" height="468" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_trigger" value="&lt;b&gt;自动 / 手动触发&lt;/b&gt;&lt;br&gt;素材加载完成&lt;br&gt;原文朗读开始 / 切换粒度&lt;br&gt;切换译文 · 音色 · 语速&lt;br&gt;手动点「预朗诵」" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="66" y="150" width="236" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_init" value="&lt;b&gt;初始化任务&lt;/b&gt;&lt;br&gt;VB_PREFETCH_START&lt;br&gt;signature：音色|语速|粒度|哈希&lt;br&gt;texts 去重 → items + count&lt;br&gt;IDB 预填 completed / done" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=10.8;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="332" y="150" width="250" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_loop" value="&lt;b&gt;批次循环（每批 2 并发）&lt;/b&gt;&lt;br&gt;pickBatch：urgent 后 4 段优先&lt;br&gt;＋ cursor 顺序取未完成项&lt;br&gt;已缓存 → 跳过合成&lt;br&gt;未命中 → POST /synthesize" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=10.8;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="612" y="150" width="300" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_save" value="&lt;b&gt;写入缓存与持久化&lt;/b&gt;&lt;br&gt;putCachedAudio(key, blob)&lt;br&gt;meta：text / voice / rateToken&lt;br&gt;completed / done / cursor&lt;br&gt;storage.session 保存快照" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#0E2A42;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#F2FBFF;fontFamily=Helvetica;fontSize=10.8;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="942" y="150" width="270" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_result" value="&lt;b&gt;状态与广播&lt;/b&gt;&lt;br&gt;done / error / stopped&lt;br&gt;STATE → 侧栏&lt;br&gt;PAGE_PREFETCH → 网页&lt;br&gt;保活 API 每 20s" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EAF7EF;strokeColor=#38A169;strokeWidth=1.5;fontColor=#1E4D34;fontFamily=Helvetica;fontSize=10.8;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1242" y="150" width="192" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_side" value="&lt;b&gt;侧边栏消费方：素材卡预朗诵面板&lt;/b&gt;&lt;br&gt;读取 VB_PREFETCH_STATE / GET；按 signature 匹配当前队列&lt;br&gt;预朗诵中…（covered / total + 停止）→ 直接播放&lt;br&gt;停止时记录 suppressedSignature，避免自动重启；可继续预朗诵&lt;br&gt;自动预生成：播放时把后 4 段加入 urgent" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="66" y="318" width="560" height="122" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_page" value="&lt;b&gt;网页原文朗读消费方&lt;/b&gt;&lt;br&gt;朗读条显示「预存 x/y」/「已预存」/「中断」&lt;br&gt;按任务 tabId 由 SW 推送到对应页面&lt;br&gt;Offscreen 自身预取后 2 段，共享缓存键&lt;br&gt;无需等整篇预存完成即可开始播放&lt;br&gt;预朗诵失败不打断播放，可重试" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="660" y="318" width="362" height="122" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_recover" value="&lt;b&gt;续跑与清理策略&lt;/b&gt;&lt;br&gt;任务存于 storage.session，可跨 SW 重启恢复&lt;br&gt;SW 唤醒 / onStartup / GET 时 resumePrefetch()&lt;br&gt;新 signature 替换旧任务：旧循环检测 token 退出&lt;br&gt;标签页关闭 / 跳转 / 停止：标记 stopped&lt;br&gt;完成后 pruneAudioCache（LRU：500 条 / 60 MB）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="318" width="374" height="122" as="geometry" />
+        </mxCell>
+        <mxCell id="pf_formula" value="&lt;b&gt;缓存键与写入顺序&lt;/b&gt;&lt;br&gt;key = makeAudioStorageKey(text, voice, toEdgeRate(rate)) = 音色 | 语速百分比 | 文本长度 | 文本双哈希　→　同一段在播放 / 预朗诵 / 自动预生成 / 原文朗读 / Notion 附语音之间复用同一份缓存&lt;br&gt;单次请求超时 45s；HTTP 错误或连接失败 → 任务置 error 并保留已缓存进度；停止 / 替换任务只取消后续批次，不浪费已发出的合成请求" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="66" y="470" width="1368" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="panel_b" value="B. 缓存管理（设置 → 通用 → 管理语音缓存 / 管理翻译缓存）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=5;dashed=1;dashPattern=6 4;fillColor=#FFFCF6;strokeColor=#EBD3AE;fontColor=#7A5A2B;fontFamily=Helvetica;fontSize=13;fontStyle=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="592" width="1420" height="356" as="geometry" />
+        </mxCell>
+        <mxCell id="cm_open" value="&lt;b&gt;打开缓存管理对话框&lt;/b&gt;&lt;br&gt;openCacheManager(audio / translate)&lt;br&gt;与设置弹窗叠加（原生 dialog）&lt;br&gt;重置勾选、筛选与二次确认" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#E6F7FC;strokeColor=#00A9D6;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=10.8;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="66" y="640" width="210" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="cm_load" value="&lt;b&gt;读取缓存与元数据&lt;/b&gt;&lt;br&gt;语音 getAudioCacheEntries()&lt;br&gt;→ text / voice / rateToken / 大小 / 时间&lt;br&gt;翻译 collectTranslationCacheEntries()&lt;br&gt;→ 译文 / 原文 / 语言 / 引擎 / 时间" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=10.8;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="302" y="640" width="300" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="cm_filter" value="&lt;b&gt;筛选与勾选&lt;/b&gt;&lt;br&gt;按音色 / 目标语言筛选 + 文本搜索&lt;br&gt;表头「全选当前筛选结果」支持半选态&lt;br&gt;逐条复选框；筛选变化不丢失已选项&lt;br&gt;底部实时显示「删除所选 (n)」" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=10.8;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="632" y="640" width="270" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="cm_delete" value="&lt;b&gt;按条删除 / 清空本类&lt;/b&gt;&lt;br&gt;语音：deleteCachedAudio(keys)&lt;br&gt;翻译：删除 state.cache[key] + 重写存储&lt;br&gt;「清空本类全部」需 4 秒内二次确认&lt;br&gt;刷新列表、汇总、预朗诵覆盖度与设置页摘要" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#FFF9DB;strokeColor=#D4A017;strokeWidth=1.5;fontColor=#5A4500;fontFamily=Helvetica;fontSize=10.8;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="932" y="640" width="270" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="cm_guard" value="&lt;b&gt;一致性保护&lt;/b&gt;&lt;br&gt;删除前停止预朗诵并抑制签名&lt;br&gt;清理内存缓存与 persistedKeys&lt;br&gt;通知 Offscreen 清内存缓存&lt;br&gt;旧缓存兼容：仅有音色 / 语速" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=10.5;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="1232" y="640" width="202" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="cm_storage" value="&lt;b&gt;存储结构与兼容&lt;/b&gt;&lt;br&gt;语音缓存记录（IndexedDB shengyi-audio-v1）：{ blob, bytes, savedAt, text, voice, rateToken }；旧记录缺少 text / voice / rateToken 时从缓存键解析音色与语速，界面提示「无文本预览」&lt;br&gt;翻译缓存记录（chrome.storage.local vb_translation_cache）：{ v, t, source, target, targetLabel, engine, engineLabel }；旧记录缺少元数据时仍可按条删除，界面显示「历史缓存」&lt;br&gt;删除后：下次朗读 / 翻译会按需重新合成 / 请求；未删除的条目保持原样；当前正在播放的音频已加载到内存，不会被打断&lt;br&gt;最大保留：语音 500 条 / 60 MB（最久未用淘汰）；翻译 400 条 / 14 天过期" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#EEF4F8;strokeColor=#9DB7C9;strokeWidth=1.5;fontColor=#102A3C;fontFamily=Helvetica;fontSize=11;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=10;spacingTop=6;spacingBottom=6;" vertex="1" parent="1">
+          <mxGeometry x="66" y="786" width="1368" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="g1" value="VB_PREFETCH_START" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="pf_trigger" target="pf_init">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g2" value="status = running" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="pf_init" target="pf_loop">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g3" value="每批 2 段完成" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="pf_loop" target="pf_save">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g4" value="落盘并广播" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="pf_save" target="pf_result">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g5" value="下一批（urgent + cursor）" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.6;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="pf_save" target="pf_loop">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1077" y="296" /><mxPoint x="762" y="296" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="g6" value="error / stopped / 切标签" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7A93A6;strokeWidth=1.4;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.82;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="pf_result" target="pf_recover">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1338" y="286" /><mxPoint x="1367" y="286" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="g7" value="广播快照" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1F8F69;strokeWidth=1.4;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=0.2;exitY=1;exitDx=0;exitDy=0;entryX=0.28;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="pf_init" target="pf_side">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="382" y="300" /><mxPoint x="223" y="300" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="g8" value="tabId 匹配时推送" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1F8F69;strokeWidth=1.4;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=0.25;exitY=1;exitDx=0;exitDy=0;entryX=0.86;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="pf_result" target="pf_page">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1290" y="302" /><mxPoint x="971" y="302" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="h1" value="打开时异步读取" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cm_open" target="cm_load">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="h2" value="标准化列表 + 选项" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cm_load" target="cm_filter">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="h3" value="点击删除 / 清空" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cm_filter" target="cm_delete">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="h4" value="更新缓存与界面" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.8;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="cm_delete" target="cm_guard">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="h5" value="refreshCacheManager()" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#00A9D6;strokeWidth=1.6;endArrow=block;endFill=1;endSize=7;fontSize=11;fontColor=#1F5166;fontFamily=Helvetica;labelBackgroundColor=#F5F8FB;dashed=1;dashPattern=4 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="cm_delete" target="cm_load">
+          <mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1067" y="768" /><mxPoint x="452" y="768" /></Array></mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

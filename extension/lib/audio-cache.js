@@ -108,9 +108,63 @@ export async function getCachedAudio(key) {
   return blob instanceof Blob && blob.size > 0 ? blob : null;
 }
 
-export async function putCachedAudio(key, blob) {
+export async function putCachedAudio(key, blob, meta = null) {
   if (!(blob instanceof Blob) || !blob.size) throw new Error('无效的音频数据');
-  await runTransaction('readwrite', (store) => store.put({ blob, bytes: blob.size, savedAt: Date.now() }, key));
+  const record = { blob, bytes: blob.size, savedAt: Date.now() };
+  if (meta && typeof meta === 'object') {
+    if (typeof meta.text === 'string' && meta.text) record.text = meta.text.slice(0, 600);
+    if (typeof meta.voice === 'string' && meta.voice) record.voice = meta.voice;
+    if (typeof meta.rateToken === 'string' && meta.rateToken) record.rateToken = meta.rateToken;
+  }
+  await runTransaction('readwrite', (store) => store.put(record, key));
+}
+
+/** 列出全部语音缓存条目（含文本预览、音色、语速、大小与写入时间），供缓存管理选择清理。 */
+export async function getAudioCacheEntries() {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    let tx;
+    try {
+      tx = db.transaction(STORE_NAME, 'readonly');
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const entries = [];
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const key = String(cursor.key);
+      const value = cursor.value && typeof cursor.value === 'object' ? cursor.value : {};
+      const parts = key.split('|');
+      entries.push({
+        key,
+        bytes: Number(value.bytes) || (value.blob && value.blob.size) || 0,
+        savedAt: Number(value.savedAt) || 0,
+        voice: typeof value.voice === 'string' && value.voice ? value.voice : (parts[0] || ''),
+        rateToken: typeof value.rateToken === 'string' && value.rateToken ? value.rateToken : (parts[1] || '+0%'),
+        text: typeof value.text === 'string' ? value.text : ''
+      });
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve(entries);
+    tx.onerror = () => reject(tx.error || request.error || new Error('IndexedDB cursor failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+  });
+}
+
+/** 按缓存键删除指定语音缓存；返回实际尝试删除的条数。 */
+export async function deleteCachedAudio(keys) {
+  const list = (Array.isArray(keys) ? keys : [keys]).filter((key) => typeof key === 'string' && key);
+  if (!list.length) return 0;
+  await runTransaction('readwrite', (store) => {
+    list.forEach((key) => {
+      store.delete(key);
+    });
+  });
+  return list.length;
 }
 
 export async function clearAudioCache() {

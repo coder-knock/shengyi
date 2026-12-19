@@ -1,0 +1,17 @@
+/* 声译 · 原文朗读高亮（通过 chrome.scripting.insertCSS 注入，不受页面 CSP 限制） */
+::highlight(shengyi-read) {
+  background-color: rgba(0, 212, 255, 0.07);
+}
+
+::highlight(shengyi-current) {
+  background-color: rgba(0, 212, 255, 0.32);
+  text-decoration: underline;
+  text-decoration-color: rgb(0, 176, 224);
+  text-decoration-thickness: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::highlight(shengyi-current) {
+    text-decoration-thickness: 2px;
+  }
+}

@@ -109,6 +109,12 @@
             <button type="button" id="paste-btn" class="chip-btn" title="粘贴任意文本进行朗读或翻译">
               <svg aria-hidden="true"><use href="#i-paste"/></svg><span>粘贴</span>
             </button>
+            <button type="button" id="inline-read-btn" class="chip-btn accent" title="回到原网页，在原文中直接朗读并高亮标注">
+              <svg aria-hidden="true"><use href="#i-doc"/></svg><span>原文朗读</span>
+            </button>
+            <button type="button" id="english-card-btn" class="chip-btn" title="用 AI 分析英文短语与生词，结合历史记录生成 Notion 词卡">
+              <svg aria-hidden="true"><use href="#i-translate"/></svg><span>英语词卡</span>
+            </button>
           </div>
         </div>
 
@@ -261,6 +267,10 @@
         <label class="speed-label" for="rate-slider">语速</label>
         <input type="range" id="rate-slider" class="range speed-range" min="0.5" max="2" step="0.05" value="1" aria-label="朗读语速">
         <output id="rate-value" class="rate-value" for="rate-slider">1.00×</output>
+        <div class="gran-toggle" id="granularity-toggle" role="group" aria-label="朗读粒度">
+          <button type="button" class="gran-btn" data-granularity="paragraph">按段</button>
+          <button type="button" class="gran-btn" data-granularity="sentence">逐句</button>
+        </div>
       </div>
 
       <div class="player-foot">
@@ -308,14 +318,38 @@
             <div id="bridge-test-result" class="inline-notice info" hidden></div>
           </div>
 
-          <div class="field-grid">
-            <div class="field">
-              <label class="field-label" for="setting-voice-zh">中文默认音色</label>
-              <span class="select-wrap select-block"><select id="setting-voice-zh" class="select"></select></span>
-            </div>
-            <div class="field">
-              <label class="field-label" for="setting-voice-en">英文默认音色</label>
-              <span class="select-wrap select-block"><select id="setting-voice-en" class="select"></select></span>
+          <div class="field">
+            <div class="field-label" id="lang-voice-title">分语言默认音色</div>
+            <p class="field-hint">为每种朗读语言指定默认音色；与下方「分语言默认语速」配合，切换素材、译文或同语言段时自动应用。</p>
+            <div class="field-grid" role="group" aria-labelledby="lang-voice-title">
+              <div class="field">
+                <label class="field-label" for="setting-voice-zh">中文（普通话）</label>
+                <span class="select-wrap select-block"><select id="setting-voice-zh" class="select"></select></span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="setting-voice-en">English</label>
+                <span class="select-wrap select-block"><select id="setting-voice-en" class="select"></select></span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="setting-voice-ja">日本語</label>
+                <span class="select-wrap select-block"><select id="setting-voice-ja" class="select"></select></span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="setting-voice-ko">한국어</label>
+                <span class="select-wrap select-block"><select id="setting-voice-ko" class="select"></select></span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="setting-voice-fr">Français</label>
+                <span class="select-wrap select-block"><select id="setting-voice-fr" class="select"></select></span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="setting-voice-de">Deutsch</label>
+                <span class="select-wrap select-block"><select id="setting-voice-de" class="select"></select></span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="setting-voice-es">Español</label>
+                <span class="select-wrap select-block"><select id="setting-voice-es" class="select"></select></span>
+              </div>
             </div>
           </div>
 
@@ -326,7 +360,7 @@
             </span>
             <span class="switch-copy">
               <span class="switch-title">按语言自动切换音色</span>
-              <span class="field-hint">中文素材用中文默认音色，英文素材用英文默认音色；仍可在播放器里临时更换。</span>
+              <span class="field-hint">中文素材用中文默认音色，英文用英文默认，日 / 韩 / 法 / 德 / 西同样按语言应用；仍可在播放器或网页朗读条里临时更换。</span>
             </span>
           </label>
 
@@ -342,7 +376,7 @@
                 <span class="switch-inline-text">切换语言时自动应用</span>
               </label>
             </div>
-            <p class="field-hint">中文可以慢一点、英文可以快一点；预朗诵与自动分批生成都按当前语言语速合成。播放器里临时拖动语速不会改动这里。</p>
+            <p class="field-hint">中文可以慢一点、英文可以快一点；后台预朗诵、原文朗读与逐句模式都按当前语言语速合成。播放器里临时拖动语速不会改动这里。</p>
             <div class="lang-rate-list" role="group" aria-labelledby="lang-rate-title">
               <div class="lang-rate-row"><label for="lang-rate-zh">中文</label><input type="range" id="lang-rate-zh" data-lang="zh" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-zh-value" for="lang-rate-zh">1.00×</output></div>
               <div class="lang-rate-row"><label for="lang-rate-en">English</label><input type="range" id="lang-rate-en" data-lang="en" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-en-value" for="lang-rate-en">1.00×</output></div>
@@ -475,6 +509,16 @@
             <div id="notion-test-result" class="inline-notice info" hidden></div>
           </div>
 
+          <div class="field">
+            <label class="field-label" for="notion-vocab-target-input">英语词卡数据库链接或 ID（可选）</label>
+            <input id="notion-vocab-target-input" class="input" type="text" placeholder="粘贴「声译词卡」数据库链接或 32 位 ID" autocomplete="off" spellcheck="false">
+            <div class="settings-actions">
+              <button type="button" id="notion-vocab-create-btn" class="btn ghost small">用上方目标链接作为父页面新建「声译词卡」库</button>
+            </div>
+            <p class="field-hint">用于「英语词卡」保存 AI 生成的短语与单词卡；新建前请先把一个已连接集成的父页面链接填到上面的目标输入框。</p>
+            <div id="notion-vocab-result" class="inline-notice info" hidden></div>
+          </div>
+
           <label class="switch-row">
             <span class="switch">
               <input type="checkbox" id="notion-default-audio" role="switch">
@@ -524,8 +568,8 @@
               <span class="switch-track" aria-hidden="true"></span>
             </span>
             <span class="switch-copy">
-              <span class="switch-title">播放时自动分批预生成后续段落</span>
-              <span class="field-hint">开始朗读后，后台按批提前合成后面 4 段并随进度向前滚动，长文连续播放更流畅；生成的语音会缓存到本机。</span>
+              <span class="switch-title">后台自动分段预朗诵</span>
+              <span class="field-hint">打开素材或开始朗读后，后台按小批次提前合成整篇并缓存到本机；关闭侧边栏、切到别的标签页也会继续，朗读时可直接命中缓存。</span>
             </span>
           </label>
 
@@ -534,7 +578,7 @@
               <div class="switch-title">翻译缓存</div>
               <div class="field-hint" id="cache-info">尚无缓存</div>
             </div>
-            <button type="button" id="clear-cache-btn" class="btn danger-ghost small">清空缓存</button>
+            <button type="button" id="manage-translate-cache-btn" class="btn ghost small">管理翻译缓存</button>
           </div>
 
           <div class="setting-line">
@@ -542,7 +586,7 @@
               <div class="switch-title">已缓存语音（预朗诵）</div>
               <div class="field-hint" id="audio-cache-info">正在统计语音缓存…</div>
             </div>
-            <button type="button" id="clear-audio-cache-btn" class="btn danger-ghost small">清空语音缓存</button>
+            <button type="button" id="manage-audio-cache-btn" class="btn ghost small">管理语音缓存</button>
           </div>
 
           <div class="setting-line">
@@ -643,6 +687,146 @@
         <button type="button" id="notion-settings-btn" class="btn ghost small foot-start">Notion 设置</button>
         <button type="button" class="btn ghost" data-close-dialog>关闭</button>
         <button type="button" id="notion-save-btn" class="btn primary">保存到 Notion</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 英语学习：AI 分析短语 / 生词，结合历史记录生成 Notion 词卡 -->
+  <dialog id="english-dialog" class="dialog english-dialog" aria-labelledby="english-dialog-title" aria-describedby="english-dialog-desc">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <div>
+          <h2 id="english-dialog-title">英语学习 · 短语与词卡</h2>
+          <p id="english-dialog-desc" class="field-hint cache-desc">从真实英文段落里挖出值得学的短语（语块），结合学习历史识别陌生词，生成带例句与间隔复习清单的 Notion 词卡。</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="关闭英语词卡">
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body english-body">
+        <div class="field">
+          <div class="english-text-head">
+            <label class="field-label" for="english-text">要分析的英文段落</label>
+            <span id="english-text-count" class="field-hint">0 / 4000 字</span>
+          </div>
+          <textarea id="english-text" class="textarea english-text" rows="6" maxlength="4000" placeholder="粘贴英文文章段落，或在网页里选中英文句子后打开这里…"></textarea>
+          <p class="field-hint english-source-hint" id="english-source-hint">优先带入网页选区、当前朗读段落或整篇英文原文。</p>
+        </div>
+        <div class="english-settings-row">
+          <label class="english-level-field" for="english-level">
+            <span>目标水平</span>
+            <select id="english-level" class="select english-level-select">
+              <option value="A2">A2 · 初级</option>
+              <option value="B1" selected>B1 · 中级</option>
+              <option value="B2">B2 · 中高级</option>
+              <option value="C1">C1 · 高级</option>
+            </select>
+          </label>
+          <button type="button" id="english-ai-config-btn" class="btn ghost small">AI 设置</button>
+          <button type="button" id="english-notion-config-btn" class="btn ghost small">Notion 设置</button>
+          <span id="english-ai-chip" class="cache-tag english-ai-chip">AI 未配置</span>
+        </div>
+        <div class="english-history-bar">
+          <span id="english-history-info" class="field-hint">历史记录：加载中…</span>
+          <button type="button" id="english-history-reset-btn" class="text-btn">清空本地历史</button>
+        </div>
+        <div class="english-actions">
+          <button type="button" id="english-analyze-btn" class="btn primary">
+            <svg aria-hidden="true"><use href="#i-translate"/></svg>
+            <span id="english-analyze-label">AI 分析短语与生词</span>
+          </button>
+          <button type="button" id="english-cancel-btn" class="btn ghost small" hidden>取消</button>
+        </div>
+        <div id="english-status" class="inline-notice info" hidden></div>
+        <div id="english-results" class="english-results" hidden>
+          <div class="english-results-head">
+            <span id="english-results-summary" class="field-hint" aria-live="polite">已选 0 张词卡</span>
+            <label class="cache-select-all" for="english-select-all">
+              <input type="checkbox" id="english-select-all">
+              <span>全选结果</span>
+            </label>
+          </div>
+          <div id="english-results-list" class="english-results-list" role="group" aria-label="AI 分析结果"></div>
+        </div>
+        <div id="english-result" class="inline-notice success" hidden></div>
+      </div>
+      <div class="dialog-foot english-foot">
+        <span class="foot-note">历史记录保存在本机；词卡写入 Notion 词卡库。</span>
+        <button type="button" class="btn ghost" data-close-dialog>关闭</button>
+        <button type="button" id="english-save-btn" class="btn primary" disabled>保存到 Notion 词卡库 (0)</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 缓存管理对话框：逐条勾选要删除的语音 / 翻译缓存 -->
+  <dialog id="cache-dialog" class="dialog cache-dialog" aria-labelledby="cache-dialog-title" aria-describedby="cache-dialog-desc">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <div>
+          <h2 id="cache-dialog-title">缓存管理</h2>
+          <p id="cache-dialog-desc" class="field-hint cache-desc">勾选想删除的条目；删除后，对应内容下次朗读或翻译时会重新生成。</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="关闭缓存管理">
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <div class="dialog-body cache-body">
+        <div class="tabs cache-tabs" role="tablist" aria-label="缓存类型">
+          <button type="button" class="tab-btn" id="cache-tab-audio" role="tab" aria-selected="true" aria-controls="cache-panel-audio">语音缓存 <span class="cache-tab-count" id="cache-tab-audio-count">0</span></button>
+          <button type="button" class="tab-btn" id="cache-tab-translate" role="tab" aria-selected="false" aria-controls="cache-panel-translate" tabindex="-1">翻译缓存 <span class="cache-tab-count" id="cache-tab-translate-count">0</span></button>
+        </div>
+
+        <section id="cache-panel-audio" class="cache-panel" role="tabpanel" aria-labelledby="cache-tab-audio">
+          <div class="cache-toolbar">
+            <label class="cache-filter">
+              <span class="visually-hidden">按音色筛选语音缓存</span>
+              <span class="select-wrap select-block"><select id="cache-audio-voice-filter" class="select cache-select"></select></span>
+            </label>
+            <label class="cache-search">
+              <span class="visually-hidden">搜索语音缓存文本</span>
+              <input id="cache-audio-search" class="input cache-input" type="search" placeholder="搜索朗读文本…" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <div class="cache-list-head">
+            <label class="cache-select-all" for="cache-audio-select-all">
+              <input type="checkbox" id="cache-audio-select-all">
+              <span>全选当前筛选结果</span>
+            </label>
+            <span id="cache-audio-summary" class="cache-summary" aria-live="polite">正在读取…</span>
+          </div>
+          <div id="cache-audio-list" class="cache-list" role="group" aria-label="语音缓存条目"></div>
+          <p id="cache-audio-empty" class="cache-empty" hidden>还没有语音缓存。播放或后台预朗诵后，合成的语音会出现在这里。</p>
+        </section>
+
+        <section id="cache-panel-translate" class="cache-panel" role="tabpanel" aria-labelledby="cache-tab-translate" hidden>
+          <div class="cache-toolbar">
+            <label class="cache-filter">
+              <span class="visually-hidden">按目标语言筛选翻译缓存</span>
+              <span class="select-wrap select-block"><select id="cache-translate-lang-filter" class="select cache-select"></select></span>
+            </label>
+            <label class="cache-search">
+              <span class="visually-hidden">搜索原文或译文</span>
+              <input id="cache-translate-search" class="input cache-input" type="search" placeholder="搜索原文 / 译文…" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <div class="cache-list-head">
+            <label class="cache-select-all" for="cache-translate-select-all">
+              <input type="checkbox" id="cache-translate-select-all">
+              <span>全选当前筛选结果</span>
+            </label>
+            <span id="cache-translate-summary" class="cache-summary" aria-live="polite">正在读取…</span>
+          </div>
+          <div id="cache-translate-list" class="cache-list" role="group" aria-label="翻译缓存条目"></div>
+          <p id="cache-translate-empty" class="cache-empty" hidden>还没有翻译缓存。翻译完成的段落会缓存在这里，重复翻译不再请求引擎。</p>
+        </section>
+      </div>
+
+      <div class="dialog-foot cache-foot">
+        <button type="button" id="cache-clear-all-btn" class="btn danger-ghost small">清空本类全部</button>
+        <span class="cache-foot-spacer"></span>
+        <button type="button" class="btn ghost" data-close-dialog>关闭</button>
+        <button type="button" id="cache-delete-selected-btn" class="btn primary" disabled>删除所选 (0)</button>
       </div>
     </div>
   </dialog>

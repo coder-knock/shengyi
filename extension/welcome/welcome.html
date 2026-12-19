@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>声译 · 网页朗读与翻译</title>
+  <title>拿客声译 · 网页朗读与翻译</title>
   <link rel="stylesheet" href="../styles/theme.css">
   <link rel="stylesheet" href="./welcome.css">
+  <link rel="stylesheet" href="../styles/brand.css">
 </head>
 <body class="welcome-body">
   <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -40,9 +41,9 @@
 
   <header class="w-nav">
     <div class="w-container w-nav-inner">
-      <a class="w-brand" href="#top" aria-label="声译 · 返回顶部">
-        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-        <span class="brand-text"><span class="brand-name">声译</span><span class="brand-en">READ · TRANSLATE</span></span>
+      <a class="w-brand" href="#top" aria-label="拿客声译 · 返回顶部">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text"><span class="brand-name">拿客声译</span><span class="brand-en">KNOCK · READ &amp; TRANSLATE</span></span>
       </a>
       <nav class="w-nav-links" aria-label="页面导航">
         <a href="#how">三步上手</a>
@@ -144,23 +145,23 @@
 
         <article class="step-card">
           <span class="step-no">STEP 02</span>
-          <h3>加载扩展并打开侧边栏</h3>
+          <h3>加载扩展并固定图标</h3>
           <ol class="mini-list">
             <li>打开 <code>chrome://extensions</code>，开启右上角「开发者模式」。</li>
             <li>点击「加载已解压的扩展程序」，选择项目里的 <code>extension</code> 文件夹。</li>
-            <li>点击浏览器工具栏的声译图标：侧边栏会在右侧打开，有选中文字就先读选中，否则自动提取本页正文并开始朗读。</li>
+            <li>在扩展菜单里把「声译」固定到工具栏，读文章时点一下就能用。</li>
           </ol>
           <p class="step-status">支持 Chrome 116+；Chrome 138+ 可使用内置离线翻译。</p>
         </article>
 
         <article class="step-card">
           <span class="step-no">STEP 03</span>
-          <h3>点一下图标，直接开始听</h3>
-          <p>在任意文章页点击工具栏的声译图标：有选中文字就先读选中，没选中就自动提取正文并开始朗读，不需要先复制粘贴。</p>
+          <h3>在原文里听，逐句跟着读</h3>
+          <p>在任意文章页点击工具栏的声译图标：不打开侧边栏，直接在原文中朗读并高亮当前段落；有选中文字就先读选中，没选中就自动提取正文开始朗读。</p>
           <ul class="mini-list bullet">
-            <li>右侧栏里可以随时换音色、调语速，点「试听」先听一句。</li>
-            <li>点「一键翻译」，对照阅读，再切到「读译文」。</li>
-            <li>正文提取不理想时，选中文字或右键「提取本页正文」，也可以直接粘贴文本。</li>
+            <li>网页底部出现朗读条：可暂停、上一句 / 下一句、切「按段 / 逐句」、调语速和音色；点原文任意段落或「选段」可指定开始位置。</li>
+            <li>后台自动分段预朗诵整篇，网络波动会自动重试；可以关掉页面上的朗读条去做别的事，语音会提前缓存到本机。</li>
+            <li>需要设置、翻译或摘抄到 Notion 时，点朗读条上的「设置」/「侧栏」，或右键页面选「插件设置 / 打开侧边栏」；英文段落还能点「英语词卡」生成 Notion 词卡。</li>
           </ul>
         </article>
       </div>
@@ -191,7 +192,7 @@
         <article class="feature-card">
           <span class="feature-icon"><svg aria-hidden="true"><use href="#w-translate"/></svg></span>
           <h3>一键翻译，三种看法</h3>
-          <p>对照、仅译文、仅原文随时切换；朗读也能在原文和译文之间一键切换。英文文章翻成中文后，Aria 会接着用英文把译文读给你听。</p>
+          <p>在侧边栏点一下翻译，对照、仅译文、仅原文随时切换，朗读也能在原文和译文之间切换；英文文章翻成中文用晓晓读，中文翻成英文换成 Aria。英文段落还能用「英语词卡」让 AI 分析短语与生词，结合历史记录生成 Notion 词卡。</p>
         </article>
 
         <article class="feature-card">
@@ -202,14 +203,14 @@
 
         <article class="feature-card">
           <span class="feature-icon"><svg aria-hidden="true"><use href="#w-ear"/></svg></span>
-          <h3>逐段高亮，跟得上</h3>
-          <p>读到哪一段，哪一段就亮起来并自动滚到眼前；点击任意段落就能从那里开始听，上一段、下一段和进度条都可以随时跳转。</p>
+          <h3>原文标注，逐句跟读</h3>
+          <p>不用离开网页：当前段落或当前句直接在原文中高亮，点击原文任意段落或「选段」即可从那里开始读；「按段 / 逐句」一键切换。后台按小批次预朗诵整篇并自动重试，播放、切句、调语速都少等待。</p>
         </article>
 
         <article class="feature-card">
           <span class="feature-icon"><svg aria-hidden="true"><use href="#w-shield"/></svg></span>
           <h3>本地优先，不追踪</h3>
-          <p>正文只在你点击时读取；稿件、设置、翻译缓存都保存在本机。密钥不联网同步，也不会上传到所选服务商之外的任何地方。</p>
+          <p>正文只在你点击时读取；稿件、设置、翻译与语音缓存都保存在本机，并可在「缓存管理」里逐条挑选删除。密钥不联网同步，也不会上传到所选服务商之外的任何地方。</p>
         </article>
       </div>
     </section>
@@ -254,7 +255,7 @@
           <h2 id="privacy-title">你的阅读，只属于你</h2>
           <p>声译不会收集浏览记录，也没有统计 SDK。提取正文、朗读、翻译都只在你主动点击时发生；朗读文本只发往微软 Edge 朗读服务，翻译文本只发往你在设置里选择的翻译引擎。API Key 与翻译缓存只保存在这台电脑的浏览器本地存储中。</p>
           <div class="privacy-points">
-            <span><svg aria-hidden="true"><use href="#w-check"/></svg>按需注入正文提取，不常驻页面</span>
+            <span><svg aria-hidden="true"><use href="#w-check"/></svg>按需注入朗读层，不修改网页正文 DOM</span>
             <span><svg aria-hidden="true"><use href="#w-check"/></svg>语音桥只监听本机 127.0.0.1</span>
             <span><svg aria-hidden="true"><use href="#w-check"/></svg>无账号、无追踪、无云端同步</span>
           </div>

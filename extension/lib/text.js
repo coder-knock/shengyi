@@ -181,6 +181,36 @@ export function buildChunks(blocks, maxLen = 220) {
   return chunks;
 }
 
+/**
+ * 逐句切分：每句单独成为一个朗读片段（超长句再按逗号/空格切成 <= maxLen）。
+ * 同一句被切成多片时共享 sentenceIndex，便于在原文/侧栏中高亮整句。
+ */
+export function buildSentenceChunks(blocks, maxLen = 220) {
+  const chunks = [];
+  const list = Array.isArray(blocks) ? blocks : [];
+
+  list.forEach((block, blockIndex) => {
+    const text = typeof block === 'string' ? block : block && block.text;
+    if (!text) return;
+    const sentences = splitSentences(text);
+    sentences.forEach((sentence, sentenceIndex) => {
+      splitLongSentence(sentence, maxLen).forEach((piece) => {
+        const value = piece.trim();
+        if (!value) return;
+        chunks.push({ id: chunks.length, blockIndex, sentenceIndex, text: value });
+      });
+    });
+  });
+
+  return chunks;
+}
+
+/** 按朗读粒度构建片段：paragraph = 按段合并，sentence = 逐句拆分。 */
+export function buildReadingChunks(blocks, granularity = 'paragraph', maxLen = 220) {
+  if (granularity === 'sentence') return buildSentenceChunks(blocks, maxLen);
+  return buildChunks(blocks, maxLen);
+}
+
 /** 统计文本规模与预计朗读时间（按 1.0× 语速估算）。 */
 export function measureText(blocks) {
   const all = (Array.isArray(blocks) ? blocks : [])

@@ -1,0 +1,6 @@
+/* 拿客声译：共享品牌层，功能样式仍由各页面负责。 */
+.brand-mark { position: relative; display: block; inline-size: 40px; block-size: 40px; flex: 0 0 40px; border: 0; border-radius: 10px; background: #071221 url("../icons/knock-voice.svg") center / contain no-repeat; box-shadow: 0 0 24px rgba(0, 185, 255, .22); }
+.brand-mark i { display: none; }
+.brand-name { color: #f5fbff; }
+.brand-en { color: #82dfff; font-style: italic; letter-spacing: .08em; }
+.topbar { background: linear-gradient(100deg, rgba(15, 70, 126, .23), transparent 72%); }

@@ -9,7 +9,7 @@
       autoExtract: true,
       autoVoice: true,
       rate: 1.0,
-      openai: { presetId: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', temperature: 0.2 }
+      openai: { presetId: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '', model: 'qwen2.5:7b', temperature: 0.2 }
     }
   };
   const sessionStore = {};
@@ -110,10 +110,158 @@
 
   let extractorInjected = false;
 
+  // ---------------------------------------------------------------------------
+  // 模拟 Service Worker 的后台分段预朗诵（写入真实 IndexedDB，便于验证刷新后直接播放）
+  // ---------------------------------------------------------------------------
+  let mockPrefetch = null;
+  let mockPrefetchTimer = null;
+
+  function mockToEdgeRate(rate) {
+    const value = Math.max(0.5, Math.min(2, Number(rate) || 1));
+    const percent = Math.round((value - 1) * 100);
+    return `${percent >= 0 ? '+' : ''}${percent}%`;
+  }
+
+  function mockPrefetchPublic(job) {
+    if (!job) {
+      return { status: 'idle', id: '', signature: '', voice: '', rate: 1, total: 0, done: 0, error: '', source: '', tabId: null, completedKeys: [], updatedAt: 0 };
+    }
+    return {
+      status: job.status, id: job.id, signature: job.signature, voice: job.voice, rate: job.rate,
+      total: job.total, done: job.done, error: job.error || '', source: job.source, tabId: job.tabId,
+      completedKeys: job.completedKeys.slice(), updatedAt: job.updatedAt
+    };
+  }
+
+  function broadcastMock(message) {
+    messageListeners.forEach((fn) => {
+      try { fn(message); } catch (error) { /* 忽略 */ }
+    });
+  }
+
+  function scheduleMockPrefetchRun(entry) {
+    if (!entry || mockPrefetch !== entry) return;
+    const { job, queue, putCachedAudio } = entry;
+    if (job.status !== 'running') return;
+    const batch = queue.splice(0, 2);
+    if (!batch.length) {
+      job.status = 'done';
+      job.updatedAt = Date.now();
+      broadcastMock({ type: 'VB_PREFETCH_STATE', state: mockPrefetchPublic(job) });
+      mockPrefetchTimer = null;
+      return;
+    }
+    (async () => {
+      for (const item of batch) {
+        if (job.status !== 'running') return;
+        try {
+          await putCachedAudio(item.key, silentMp3Blob(), { text: item.text, voice: job.voice, rateToken: mockToEdgeRate(job.rate) });
+        } catch (error) { /* 忽略缓存写入失败 */ }
+        if (job.status !== 'running') return;
+        if (!job.completedKeys.includes(item.key)) {
+          job.completedKeys.push(item.key);
+          job.done += item.count;
+        }
+      }
+      job.updatedAt = Date.now();
+      broadcastMock({ type: 'VB_PREFETCH_STATE', state: mockPrefetchPublic(job) });
+      if (mockPrefetch !== entry) return;
+      if (!queue.length) {
+        job.status = 'done';
+        job.updatedAt = Date.now();
+        broadcastMock({ type: 'VB_PREFETCH_STATE', state: mockPrefetchPublic(job) });
+        mockPrefetchTimer = null;
+        return;
+      }
+      mockPrefetchTimer = setTimeout(() => scheduleMockPrefetchRun(entry), 220);
+    })();
+  }
+
+  async function handleMockRuntimeMessage(message) {
+    if (!message || typeof message !== 'object') return null;
+    if (message.type === 'VB_PREFETCH_START') {
+      const payload = message.payload || {};
+      if (!Array.isArray(payload.texts) || !payload.texts.length) return { ok: false, state: mockPrefetchPublic(mockPrefetch && mockPrefetch.job) };
+      if (mockPrefetch && mockPrefetch.job.signature === payload.signature && mockPrefetch.job.status === 'running') {
+        return { ok: true, state: mockPrefetchPublic(mockPrefetch.job) };
+      }
+      if (mockPrefetchTimer) clearTimeout(mockPrefetchTimer);
+      mockPrefetchTimer = null;
+      let cache;
+      try { cache = await import('/extension/lib/audio-cache.js'); } catch (error) { return { ok: false, state: null }; }
+      const rateToken = mockToEdgeRate(payload.rate);
+      const grouped = new Map();
+      payload.texts.forEach((text) => {
+        const value = String(text || '').trim();
+        if (!value) return;
+        const key = cache.makeAudioStorageKey(value, payload.voice, rateToken);
+        const found = grouped.get(key);
+        if (found) found.count += 1;
+        else grouped.set(key, { key, text: value, count: 1 });
+      });
+      const items = Array.from(grouped.values());
+      let cached = new Set();
+      try { cached = new Set(await cache.getCachedAudioKeys()); } catch (error) { cached = new Set(); }
+      const total = items.reduce((sum, item) => sum + item.count, 0);
+      const done = items.reduce((sum, item) => sum + (cached.has(item.key) ? item.count : 0), 0);
+      const pending = items.filter((item) => !cached.has(item.key));
+      const job = {
+        id: `mock-${Date.now()}`,
+        signature: String(payload.signature || ''),
+        voice: String(payload.voice || ''),
+        rate: Number(payload.rate) || 1,
+        total,
+        done,
+        completedKeys: items.filter((item) => cached.has(item.key)).map((item) => item.key),
+        status: pending.length ? 'running' : 'done',
+        error: '',
+        source: payload.source === 'manual' ? 'manual' : 'auto',
+        tabId: typeof payload.tabId === 'number' ? payload.tabId : null,
+        updatedAt: Date.now()
+      };
+      const entry = { job, queue: pending, putCachedAudio: cache.putCachedAudio };
+      mockPrefetch = entry;
+      broadcastMock({ type: 'VB_PREFETCH_STATE', state: mockPrefetchPublic(job) });
+      if (job.status === 'running') {
+        mockPrefetchTimer = setTimeout(() => scheduleMockPrefetchRun(entry), 120);
+      }
+      return { ok: true, state: mockPrefetchPublic(job) };
+    }
+    if (message.type === 'VB_PREFETCH_BOOST') {
+      return { ok: true, state: mockPrefetch ? mockPrefetchPublic(mockPrefetch.job) : mockPrefetchPublic(null) };
+    }
+    if (message.type === 'VB_PREFETCH_STOP') {
+      const job = mockPrefetch && mockPrefetch.job;
+      const raw = message.payload || {};
+      const matches = job && (raw.all === true || raw.jobId === job.id || raw.signature === job.signature
+        || (typeof raw.tabId === 'number' && job.tabId === raw.tabId)
+        || (!raw.jobId && !raw.signature && typeof raw.tabId !== 'number' && !raw.all));
+      if (matches && job.status === 'running') {
+        job.status = 'stopped';
+        job.updatedAt = Date.now();
+        if (mockPrefetchTimer) clearTimeout(mockPrefetchTimer);
+        mockPrefetchTimer = null;
+        broadcastMock({ type: 'VB_PREFETCH_STATE', state: mockPrefetchPublic(job) });
+      }
+      return { ok: true, state: mockPrefetch ? mockPrefetchPublic(mockPrefetch.job) : mockPrefetchPublic(null) };
+    }
+    if (message.type === 'VB_PREFETCH_GET') {
+      return { ok: true, state: mockPrefetch ? mockPrefetchPublic(mockPrefetch.job) : mockPrefetchPublic(null) };
+    }
+    if (message.type === 'VB_START_INLINE_FROM_PANEL') {
+      return { ok: false, message: '预览环境不支持注入原网页，请在已安装的 Chrome 扩展中体验。' };
+    }
+    if (message.type === 'VB_PAGE_REQUEST') {
+      if (message.action === 'stop') return { ok: true };
+      return { ok: false, message: '预览环境不支持原网页朗读。' };
+    }
+    return null;
+  }
+
   window.chrome = {
     runtime: {
       onMessage: { addListener(fn) { if (typeof fn === 'function') messageListeners.push(fn); } },
-      async sendMessage() { return null; },
+      sendMessage(message) { return handleMockRuntimeMessage(message); },
       getURL(path) { return '/' + path; },
       getManifest() { return { version: '1.0.0-preview' }; }
     },
@@ -229,6 +377,14 @@
       if (method === 'GET' && pathName.startsWith('/file_uploads/')) {
         return jsonResponse(200, { object: 'file_upload', id: pathName.split('/').pop(), status: 'uploaded' });
       }
+      if (method === 'POST' && /^\/databases\/[^/]+\/query$/.test(pathName)) {
+        return jsonResponse(200, {
+          object: 'list', has_more: false, next_cursor: null,
+          results: [
+            { object: 'page', id: 'existing-1', properties: { '词卡': { type: 'title', title: [{ plain_text: 'tide' }] } } }
+          ]
+        });
+      }
       if (method === 'POST' && pathName === '/pages') {
         return jsonResponse(200, { object: 'page', id: 'cccccccccccccccccccccccccccccccc', url: 'https://www.notion.so/cccccccccccccccccccccccccccccccc' });
       }
@@ -236,6 +392,23 @@
         return jsonResponse(200, { object: 'list', results: (body && body.children) || [] });
       }
       return jsonResponse(404, { object: 'error', status: 404, code: 'object_not_found', message: `no mock for ${method} ${pathName}` });
+    }
+
+    // 预览用 AI 分析响应（OpenAI 兼容 /chat/completions）
+    if (url.endsWith('/chat/completions') && method === 'POST') {
+      await sleep(600);
+      const content = JSON.stringify({
+        phrases: [
+          { text: 'make a decision', meaning: '做决定', example: 'She made a decision to slow down and listen.', note: '搭配：make / reach / take a decision；比单独背 decision 更实用', level: 'B1' },
+          { text: 'pour in like a tide', meaning: '像潮水一样涌来', example: 'Information pours in like a tide.', note: 'pour in 表示大量涌入；可替换 flood in', level: 'B2' }
+        ],
+        words: [
+          { word: 'tide', phonetic: '/taɪd/', partOfSpeech: 'n.', meaning: '潮水；潮流', example: 'Information pours in like a tide.', note: '搭配：a tide of information；记忆：潮起潮落', level: 'B2', reason: '历史中已出现，适合作为复习词' },
+          { word: 'skim', phonetic: '/skɪm/', partOfSpeech: 'v.', meaning: '略读；快速浏览', example: 'We are skimming an article instead of reading it.', note: 'skim / scan 区别：skim 抓大意，scan 找细节', level: 'B2', reason: '描述阅读方式，高频且实用' },
+          { word: 'rhythm', phonetic: '/ˈrɪðəm/', partOfSpeech: 'n.', meaning: '节奏；韵律', example: 'You begin to hear its rhythm and its pauses.', note: '搭配：sense of rhythm；拼写注意没有第二个 h 在中间', level: 'B1', reason: '文中核心概念，影响理解' }
+        ]
+      });
+      return new Response(JSON.stringify({ id: 'mock-chat', choices: [{ message: { role: 'assistant', content } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.endsWith('/health')) {

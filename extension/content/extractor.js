@@ -32,7 +32,7 @@
     '.popup', '.modal', '.subscribe', '.qrcode', '.copyright', '.site-header', '.site-footer', '.site-nav',
     '.main-nav', '.toc', '.toolbar', '.reward', '.author-card', '.editor-pick', '.hot-list', '.post-nav',
     '.byline', '.post-meta', '.entry-meta', '.article-meta', '.post-tags', '.article-tags', '.entry-tags',
-    '.tag-list', '.post-footer', '.entry-footer', '.article-footer', '.author-bio', '.author-info',
+    '.tag-list', '.post-footer', '.entry-footer', '.article-footer', '.author-bio', '.author-info', '.aside-card', '.author-box',
     '.newsletter-box', '.subscription', '.paywall', '.recommend-list', '.related',
     '.sr-only', '.visually-hidden', '.screen-reader-text'
   ].join(',');

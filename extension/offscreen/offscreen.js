@@ -1,0 +1,553 @@
+// 声译 · Offscreen 后台播放器
+// 原文朗读模式不依赖侧边栏：由这里持有 Audio、按需向本地语音桥取音频（优先 IndexedDB 缓存），
+// 并把播放进度、当前句/段、错误状态通过 VB_PAGE_EVENT 发给 Service Worker，再转发给网页里的标注层。
+
+import {
+  makeAudioStorageKey, getCachedAudio, putCachedAudio
+} from '../lib/audio-cache.js';
+import { clampRate, normalizeBridgeUrl, toEdgeRate } from '../lib/settings.js';
+
+const audio = new Audio();
+audio.preload = 'auto';
+
+const memoryCache = new Map();
+const MEMORY_LIMIT = 10;
+const inFlight = new Map();
+const REQUEST_TIMEOUT_MS = 45000;
+
+const state = {
+  active: false,
+  sessionId: '',
+  tabId: null,
+  chunks: [],
+  voice: '',
+  rate: 1,
+  bridgeUrl: 'http://127.0.0.1:8765',
+  granularity: 'paragraph',
+  currentIndex: 0,
+  audioIndex: -1,
+  hasStarted: false,
+  playing: false,
+  loading: false,
+  finished: false,
+  error: '',
+  time: 0,
+  duration: 0,
+  audioToken: 0,
+  audioUrl: null,
+  lastEmitAt: 0
+};
+
+function clampIndex(value, total) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || total <= 0) return 0;
+  return Math.max(0, Math.min(total - 1, Math.floor(number)));
+}
+
+function audioKey(text, voice, rate) {
+  return makeAudioStorageKey(text, voice, toEdgeRate(rate));
+}
+
+function rememberBlob(key, blob) {
+  memoryCache.delete(key);
+  memoryCache.set(key, blob);
+  while (memoryCache.size > MEMORY_LIMIT) {
+    memoryCache.delete(memoryCache.keys().next().value);
+  }
+}
+
+function explainAudioError(error) {
+  const code = error && error.code;
+  const message = String((error && error.message) || error || '');
+  if (code === 'BRIDGE_OFFLINE' || /Failed to fetch|NetworkError|Load failed/i.test(message)) {
+    return '无法连接本地语音服务，请先启动语音桥';
+  }
+  if (code === 'TTS_TIMEOUT' || /超时/.test(message)) return '语音合成超时，请检查网络后重试';
+  if (message && message.length <= 120) return message;
+  return '语音合成失败，请稍后重试';
+}
+
+async function requestBridge(text, voice, rate) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try {
+      controller.abort();
+    } catch (error) {
+      // 忽略
+    }
+  }, REQUEST_TIMEOUT_MS);
+
+  let response;
+  try {
+    response = await fetch(`${state.bridgeUrl}/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ text, voice, rate: toEdgeRate(rate), pitch: '+0Hz' })
+    });
+  } catch (error) {
+    if (timedOut) {
+      const timeoutError = new Error('语音合成超时');
+      timeoutError.code = 'TTS_TIMEOUT';
+      throw timeoutError;
+    }
+    const networkError = new Error('Failed to fetch');
+    networkError.code = 'BRIDGE_OFFLINE';
+    throw networkError;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    let message = `语音合成失败（${response.status}）`;
+    let code = 'TTS_FAILED';
+    try {
+      const data = await response.json();
+      if (data && data.message) message = data.message;
+      if (data && data.error) code = data.error;
+    } catch (error) {
+      // 保留默认提示
+    }
+    const serverError = new Error(message);
+    serverError.code = code;
+    throw serverError;
+  }
+
+  const blob = await response.blob();
+  if (!blob || !blob.size) throw new Error('语音服务返回了空音频');
+  return blob;
+}
+
+async function fetchAudioBlob(text, voice, rate) {
+  const key = audioKey(text, voice, rate);
+  if (memoryCache.has(key)) {
+    const cached = memoryCache.get(key);
+    memoryCache.delete(key);
+    memoryCache.set(key, cached);
+    return cached;
+  }
+
+  if (inFlight.has(key)) return inFlight.get(key);
+
+  const task = (async () => {
+    try {
+      const cached = await getCachedAudio(key).catch(() => null);
+      if (cached) {
+        rememberBlob(key, cached);
+        return cached;
+      }
+      const blob = await requestBridge(text, voice, rate);
+      rememberBlob(key, blob);
+      putCachedAudio(key, blob, { text, voice, rateToken: toEdgeRate(rate) }).catch(() => {});
+      return blob;
+    } finally {
+      inFlight.delete(key);
+    }
+  })();
+  inFlight.set(key, task);
+  return task;
+}
+
+function snapshot() {
+  const chunk = state.chunks[state.currentIndex] || null;
+  return {
+    active: state.active,
+    sessionId: state.sessionId,
+    tabId: state.tabId,
+    playing: state.playing,
+    loading: state.loading,
+    finished: state.finished,
+    hasStarted: state.hasStarted,
+    currentIndex: state.currentIndex,
+    total: state.chunks.length,
+    chunk: chunk
+      ? {
+        text: String(chunk.text || ''),
+        blockIndex: Number(chunk.blockIndex) || 0,
+        sentenceIndex: Number.isInteger(chunk.sentenceIndex) ? chunk.sentenceIndex : null
+      }
+      : null,
+    voice: state.voice,
+    rate: state.rate,
+    granularity: state.granularity,
+    time: Number.isFinite(state.time) ? state.time : 0,
+    duration: Number.isFinite(state.duration) ? state.duration : 0,
+    error: state.error || ''
+  };
+}
+
+function emit() {
+  state.lastEmitAt = Date.now();
+  chrome.runtime.sendMessage({ type: 'VB_PAGE_EVENT', state: snapshot() }).catch(() => {});
+}
+
+function releaseAudio() {
+  try {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  } catch (error) {
+    // 忽略
+  }
+  if (state.audioUrl) {
+    try {
+      URL.revokeObjectURL(state.audioUrl);
+    } catch (error) {
+      // 忽略
+    }
+    state.audioUrl = null;
+  }
+  state.audioIndex = -1;
+  state.time = 0;
+  state.duration = 0;
+}
+
+function prefetchNext(index) {
+  if (!state.active) return;
+  for (let offset = 1; offset <= 2; offset += 1) {
+    const chunk = state.chunks[index + offset];
+    if (!chunk || !chunk.text) continue;
+    const key = audioKey(chunk.text, state.voice, state.rate);
+    if (memoryCache.has(key) || inFlight.has(key)) continue;
+    fetchAudioBlob(chunk.text, state.voice, state.rate).catch(() => {});
+  }
+}
+
+async function playIndex(index, autoPlay = true) {
+  if (!state.active || !state.chunks.length) return;
+  const targetIndex = clampIndex(index, state.chunks.length);
+  const chunk = state.chunks[targetIndex];
+  if (!chunk) return;
+
+  const token = ++state.audioToken;
+  releaseAudio();
+  state.currentIndex = targetIndex;
+  state.hasStarted = true;
+  state.finished = false;
+  state.error = '';
+  state.loading = true;
+  state.playing = false;
+  emit();
+
+  let blob;
+  try {
+    blob = await fetchAudioBlob(chunk.text, state.voice, state.rate);
+  } catch (error) {
+    if (token !== state.audioToken) return;
+    state.loading = false;
+    state.playing = false;
+    state.error = explainAudioError(error);
+    emit();
+    return;
+  }
+  if (token !== state.audioToken || !state.active) return;
+
+  const url = URL.createObjectURL(blob);
+  state.audioUrl = url;
+  state.audioIndex = targetIndex;
+  audio.src = url;
+  state.loading = false;
+  prefetchNext(targetIndex);
+
+  if (!autoPlay) {
+    state.playing = false;
+    emit();
+    return;
+  }
+
+  state.playing = true;
+  emit();
+  try {
+    await audio.play();
+  } catch (error) {
+    if (token !== state.audioToken) return;
+    state.playing = false;
+    if (error && error.name === 'AbortError') return;
+    state.error = error && error.name === 'NotAllowedError'
+      ? '浏览器需要一次点击才能播放，请再点一次播放键'
+      : `播放失败：${(error && error.message) || '未知错误'}`;
+    emit();
+  }
+}
+
+function seekPausedTo(index) {
+  if (!state.active || !state.chunks.length) return;
+  state.audioToken += 1;
+  releaseAudio();
+  state.currentIndex = clampIndex(index, state.chunks.length);
+  state.hasStarted = true;
+  state.loading = false;
+  state.playing = false;
+  state.finished = false;
+  state.error = '';
+  emit();
+}
+
+async function togglePlayback() {
+  if (!state.active || !state.chunks.length) return;
+  if (state.loading) {
+    state.audioToken += 1;
+    releaseAudio();
+    state.loading = false;
+    state.playing = false;
+    emit();
+    return;
+  }
+  if (state.playing) {
+    audio.pause();
+    state.playing = false;
+    emit();
+    return;
+  }
+
+  const canReuse = Boolean(audio.src) && state.audioIndex === state.currentIndex
+    && audio.readyState >= 2 && !audio.ended && !state.finished;
+  if (canReuse) {
+    state.playing = true;
+    state.error = '';
+    emit();
+    try {
+      await audio.play();
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      state.playing = false;
+      state.error = error && error.name === 'NotAllowedError'
+        ? '浏览器需要一次点击才能播放，请再点一次播放键'
+        : `播放失败：${(error && error.message) || '未知错误'}`;
+      emit();
+    }
+    return;
+  }
+
+  const index = state.finished ? 0 : state.currentIndex;
+  await playIndex(index, true);
+}
+
+function pausePlayback() {
+  if (!state.playing) return;
+  audio.pause();
+  state.playing = false;
+  emit();
+}
+
+async function goNext() {
+  if (!state.active || !state.chunks.length) return;
+  const target = state.currentIndex + 1;
+  if (target >= state.chunks.length) return;
+  if (state.playing || state.loading) await playIndex(target, true);
+  else seekPausedTo(target);
+}
+
+async function goPrev() {
+  if (!state.active || !state.chunks.length) return;
+  const active = state.playing || state.loading;
+  if (active && !state.loading && audio.src && audio.currentTime > 3) {
+    try {
+      audio.currentTime = 0;
+    } catch (error) {
+      // 忽略
+    }
+    return;
+  }
+  const target = state.currentIndex - 1;
+  if (target < 0) return;
+  if (active) await playIndex(target, true);
+  else seekPausedTo(target);
+}
+
+async function seekToIndex(index, autoplay = false) {
+  if (!state.active || !state.chunks.length) return;
+  const target = clampIndex(index, state.chunks.length);
+  if (autoplay || state.playing || state.loading) await playIndex(target, true);
+  else seekPausedTo(target);
+}
+
+async function setRate(nextRate) {
+  if (!state.active) return;
+  const rate = clampRate(nextRate);
+  if (Math.abs(rate - state.rate) < 1e-9) return;
+  const wasActive = state.playing || state.loading;
+  const index = state.currentIndex;
+  state.rate = rate;
+  if (wasActive) await playIndex(index, true);
+  else emit();
+}
+
+async function setVoice(nextVoice) {
+  if (!state.active) return;
+  const voice = String(nextVoice || '').trim();
+  if (!voice || voice === state.voice) return;
+  const wasActive = state.playing || state.loading;
+  const index = state.currentIndex;
+  state.voice = voice;
+  if (wasActive) await playIndex(index, true);
+  else emit();
+}
+
+async function setQueue(message) {
+  state.audioToken += 1;
+  releaseAudio();
+  state.chunks = Array.isArray(message.chunks) ? message.chunks.filter((chunk) => chunk && chunk.text) : [];
+  state.granularity = message.granularity === 'sentence' ? 'sentence' : 'paragraph';
+  state.currentIndex = clampIndex(message.startIndex, state.chunks.length);
+  state.hasStarted = false;
+  state.playing = false;
+  state.loading = false;
+  state.finished = false;
+  state.error = '';
+  if (message.autoPlay && state.chunks.length) {
+    await playIndex(state.currentIndex, true);
+  } else {
+    emit();
+  }
+}
+
+function loadSession(message) {
+  const session = message && message.session ? message.session : message;
+  state.audioToken += 1;
+  releaseAudio();
+  state.active = true;
+  state.sessionId = String(session.sessionId || session.id || '');
+  state.tabId = typeof session.tabId === 'number' ? session.tabId : null;
+  state.chunks = Array.isArray(session.chunks) ? session.chunks.filter((chunk) => chunk && chunk.text) : [];
+  state.voice = String(session.voice || '');
+  state.rate = clampRate(session.rate);
+  state.bridgeUrl = normalizeBridgeUrl(session.bridgeUrl || 'http://127.0.0.1:8765');
+  state.granularity = session.granularity === 'sentence' ? 'sentence' : 'paragraph';
+  state.currentIndex = clampIndex(session.startIndex, state.chunks.length);
+  state.hasStarted = false;
+  state.playing = false;
+  state.loading = false;
+  state.finished = false;
+  state.error = '';
+  if (message.autoPlay && state.chunks.length) {
+    playIndex(state.currentIndex, true);
+  } else {
+    emit();
+  }
+}
+
+function stopPlayback() {
+  state.audioToken += 1;
+  releaseAudio();
+  state.active = false;
+  state.chunks = [];
+  state.playing = false;
+  state.loading = false;
+  state.finished = false;
+  state.error = '';
+  state.sessionId = '';
+  emit();
+}
+
+// 音频事件
+audio.addEventListener('ended', () => {
+  if (!state.active || state.loading) return;
+  if (state.currentIndex + 1 < state.chunks.length) {
+    playIndex(state.currentIndex + 1, true);
+    return;
+  }
+  state.playing = false;
+  state.loading = false;
+  state.finished = true;
+  state.time = state.duration;
+  emit();
+});
+
+audio.addEventListener('timeupdate', () => {
+  if (!state.active || state.loading) return;
+  state.time = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  if (Date.now() - state.lastEmitAt < 220) return;
+  emit();
+});
+
+audio.addEventListener('durationchange', () => {
+  if (!state.active) return;
+  state.duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+  if (!state.loading) emit();
+});
+
+audio.addEventListener('error', () => {
+  if (!state.active || state.loading || !audio.src) return;
+  state.playing = false;
+  state.loading = false;
+  state.error = '音频播放失败，请重试';
+  emit();
+});
+
+// 消息入口
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (!message || typeof message !== 'object') return undefined;
+
+  if (message.type === 'VB_OFFSCREEN_QUERY') {
+    sendResponse({ ok: true, state: snapshot() });
+    return false;
+  }
+
+  if (message.type === 'VB_AUDIO_CACHE_CLEARED') {
+    if (message.all) memoryCache.clear();
+    else if (Array.isArray(message.keys)) {
+      message.keys.forEach((key) => memoryCache.delete(key));
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === 'VB_OFFSCREEN_LOAD') {
+    loadSession(message);
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === 'VB_OFFSCREEN_CONTROL') {
+    const op = message.op;
+    const run = async () => {
+      switch (op) {
+        case 'toggle':
+          await togglePlayback();
+          break;
+        case 'play':
+          if (!state.playing && !state.loading) await togglePlayback();
+          break;
+        case 'pause':
+          pausePlayback();
+          break;
+        case 'next':
+          await goNext();
+          break;
+        case 'prev':
+          await goPrev();
+          break;
+        case 'seek':
+          await seekToIndex(message.index, Boolean(message.autoplay));
+          break;
+        case 'setRate':
+          await setRate(message.rate);
+          break;
+        case 'setVoice':
+          await setVoice(message.voice);
+          break;
+        case 'setQueue':
+          await setQueue(message);
+          break;
+        case 'stop':
+          stopPlayback();
+          break;
+        default:
+          break;
+      }
+    };
+    run().catch((error) => {
+      state.error = explainAudioError(error);
+      state.loading = false;
+      state.playing = false;
+      emit();
+    });
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  return undefined;
+});
