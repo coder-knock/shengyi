@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>声译 · 网页朗读与翻译</title>
+  <link rel="stylesheet" href="../styles/theme.css">
+  <link rel="stylesheet" href="./welcome.css">
+</head>
+<body class="welcome-body">
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="w-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 5h5v5M19 5l-8 8M11 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>
+    </symbol>
+    <symbol id="w-wave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+      <path d="M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10v4"/>
+    </symbol>
+    <symbol id="w-translate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 5h9M8.5 3v2M6 5c.5 3.1 2.6 5.7 5.3 7.3M11.2 5c-.7 3.4-3 6.3-6.4 8M13 20l4.2-10.5L21.4 20M14.5 16.4h5.4"/>
+    </symbol>
+    <symbol id="w-model" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="6" y="6" width="12" height="12" rx="3"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/><circle cx="12" cy="12" r="2"/>
+    </symbol>
+    <symbol id="w-ear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7 9a5 5 0 0 1 10 0c0 2.4-1.5 3.4-2.7 4.4-1 .9-1.5 1.8-1.5 3.1a2.8 2.8 0 0 1-5.6 0"/><path d="M9.8 9.2a2.3 2.3 0 0 1 4.4.6c0 1.2-.8 1.7-1.5 2.4"/>
+    </symbol>
+    <symbol id="w-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3l7.5 3v5.5c0 4.6-3 7.8-7.5 9.5-4.5-1.7-7.5-4.9-7.5-9.5V6L12 3z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6"/>
+    </symbol>
+    <symbol id="w-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 12.5l4.5 4.5L19 7.5"/>
+    </symbol>
+  </svg>
+
+  <div class="bg-decor" aria-hidden="true">
+    <div class="glow glow-a"></div>
+    <div class="glow glow-b"></div>
+    <div class="grid-overlay"></div>
+  </div>
+
+  <header class="w-nav">
+    <div class="w-container w-nav-inner">
+      <a class="w-brand" href="#top" aria-label="声译 · 返回顶部">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="brand-text"><span class="brand-name">声译</span><span class="brand-en">READ · TRANSLATE</span></span>
+      </a>
+      <nav class="w-nav-links" aria-label="页面导航">
+        <a href="#how">三步上手</a>
+        <a href="#features">功能</a>
+        <a href="#engines">翻译引擎</a>
+        <a href="#privacy">隐私</a>
+      </nav>
+      <button type="button" id="nav-open-demo" class="btn primary small">
+        <span>打开示例文章</span>
+        <svg aria-hidden="true"><use href="#w-external"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="w-container hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <span class="hero-kicker"><i aria-hidden="true"></i>CHROME EXTENSION · EDGE TTS · AI TRANSLATION</span>
+        <h1 id="hero-title">让每一段文字，<br><span class="accent-text">都有声音。</span></h1>
+        <p class="hero-lede">把网页变成可以听的有声稿：中文、英文都自然；听不懂的地方，一键翻译，对照着听。音色、语速、翻译模型，都由你决定。</p>
+        <div class="hero-actions">
+          <button type="button" id="open-demo-btn" class="btn primary large">
+            <span>打开示例文章</span>
+            <svg aria-hidden="true"><use href="#w-external"/></svg>
+          </button>
+          <a class="btn ghost large" href="#how">查看安装步骤</a>
+        </div>
+        <div class="hero-status-row">
+          <button type="button" class="live-chip is-checking" id="tts-live" title="点击重新检测语音服务">
+            <span class="dot" aria-hidden="true"></span>
+            <span id="tts-live-text">正在检查语音服务…</span>
+          </button>
+          <button type="button" class="live-chip is-checking" id="translate-live" title="点击重新检测翻译能力">
+            <span class="dot" aria-hidden="true"></span>
+            <span id="translate-live-text">正在检查翻译能力…</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="hero-visual" aria-hidden="true">
+        <div class="orb"></div>
+        <div class="orbit orbit-a"></div>
+        <div class="orbit orbit-b"></div>
+
+        <div class="mini-panel">
+          <div class="mini-top">
+            <span class="mini-badge">网页正文</span>
+            <span class="mini-meta">486 字 · 约 2 分钟</span>
+          </div>
+          <div class="mini-title">慢一点读，才能听见文字里的声音</div>
+          <div class="mini-lines">
+            <span style="width: 94%"></span>
+            <span style="width: 82%"></span>
+          </div>
+          <div class="mini-quote">朗读，是把眼睛的匆忙，换成耳朵的耐心。</div>
+          <div class="mini-translation">
+            <span class="mini-tag">译</span>
+            <p>Reading aloud trades the hurry of the eyes for the patience of the ears.</p>
+          </div>
+          <div class="mini-player">
+            <div class="mini-wave" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
+            <div class="mini-player-copy">
+              <strong>晓晓</strong>
+              <span>温暖自然 · 女声 · 1.00×</span>
+            </div>
+            <span class="mini-play" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M8.2 5.4v13.2L19 12z"/></svg>
+            </span>
+          </div>
+        </div>
+
+        <div class="float-chip chip-a"><i></i>Edge TTS · 300+ 音色</div>
+        <div class="float-chip chip-b"><i></i>一键翻译 · 对照听</div>
+        <div class="float-chip chip-c"><i></i>AI 模型可扩展</div>
+      </div>
+    </section>
+
+    <!-- 三步上手 -->
+    <section class="w-container section" id="how" aria-labelledby="how-title">
+      <div class="section-head">
+        <span class="eyebrow">QUICK START</span>
+        <h2 id="how-title">三步，把网页变成声音</h2>
+        <p>无需构建，加载即用。本地语音桥负责调用 Edge TTS，浏览器负责朗读与翻译。</p>
+      </div>
+      <div class="steps">
+        <article class="step-card">
+          <span class="step-no">STEP 01</span>
+          <h3>启动本地语音服务</h3>
+          <p>在项目目录双击启动脚本，或运行下面的命令，并保持终端窗口开启。需要 Python 3.9+ 与 edge-tts。</p>
+          <div class="code-row">
+            <code id="cmd-bridge">./scripts/start-bridge.command</code>
+            <button type="button" class="copy-btn" data-copy-target="cmd-bridge" aria-label="复制启动命令">复制</button>
+          </div>
+          <p class="step-status" id="step-tts-status">正在检查语音服务…</p>
+        </article>
+
+        <article class="step-card">
+          <span class="step-no">STEP 02</span>
+          <h3>加载扩展并打开侧边栏</h3>
+          <ol class="mini-list">
+            <li>打开 <code>chrome://extensions</code>，开启右上角「开发者模式」。</li>
+            <li>点击「加载已解压的扩展程序」，选择项目里的 <code>extension</code> 文件夹。</li>
+            <li>点击浏览器工具栏的声译图标：侧边栏会在右侧打开，有选中文字就先读选中，否则自动提取本页正文并开始朗读。</li>
+          </ol>
+          <p class="step-status">支持 Chrome 116+；Chrome 138+ 可使用内置离线翻译。</p>
+        </article>
+
+        <article class="step-card">
+          <span class="step-no">STEP 03</span>
+          <h3>点一下图标，直接开始听</h3>
+          <p>在任意文章页点击工具栏的声译图标：有选中文字就先读选中，没选中就自动提取正文并开始朗读，不需要先复制粘贴。</p>
+          <ul class="mini-list bullet">
+            <li>右侧栏里可以随时换音色、调语速，点「试听」先听一句。</li>
+            <li>点「一键翻译」，对照阅读，再切到「读译文」。</li>
+            <li>正文提取不理想时，选中文字或右键「提取本页正文」，也可以直接粘贴文本。</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- 功能 -->
+    <section class="w-container section" id="features" aria-labelledby="features-title">
+      <div class="section-head">
+        <span class="eyebrow">FEATURES</span>
+        <h2 id="features-title">为「听完一篇」而设计</h2>
+        <p>不是把文字丢给机器念完，而是让长文、英文资料和零散笔记，都变成能跟得上的声音。</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-card wide">
+          <span class="feature-icon"><svg aria-hidden="true"><use href="#w-wave"/></svg></span>
+          <h3>Edge TTS 自然人声</h3>
+          <p>晓晓、云希、Aria、Andrew 等 28 个精选中英文音色；连接语音服务后还能加载 300+ 在线音色。0.5×–2.0× 无级变速，变速不变调；先试听一句，再开始整篇。</p>
+          <div class="feature-voices">
+            <span>晓晓 · 温暖自然</span>
+            <span>云希 · 清朗活泼</span>
+            <span>云扬 · 专业播报</span>
+            <span>Aria · 清晰亲和</span>
+            <span>Andrew · 沉稳自然</span>
+            <span>Hollie · 自然英式</span>
+          </div>
+        </article>
+
+        <article class="feature-card">
+          <span class="feature-icon"><svg aria-hidden="true"><use href="#w-translate"/></svg></span>
+          <h3>一键翻译，三种看法</h3>
+          <p>对照、仅译文、仅原文随时切换；朗读也能在原文和译文之间一键切换。英文文章翻成中文后，Aria 会接着用英文把译文读给你听。</p>
+        </article>
+
+        <article class="feature-card">
+          <span class="feature-icon"><svg aria-hidden="true"><use href="#w-model"/></svg></span>
+          <h3>AI 大模型可扩展</h3>
+          <p>内置 DeepSeek、通义千问、Kimi、智谱、硅基流动、Ollama 等预设；任何 OpenAI 兼容接口填上地址与模型即可使用，还能附上术语表与风格要求。</p>
+        </article>
+
+        <article class="feature-card">
+          <span class="feature-icon"><svg aria-hidden="true"><use href="#w-ear"/></svg></span>
+          <h3>逐段高亮，跟得上</h3>
+          <p>读到哪一段，哪一段就亮起来并自动滚到眼前；点击任意段落就能从那里开始听，上一段、下一段和进度条都可以随时跳转。</p>
+        </article>
+
+        <article class="feature-card">
+          <span class="feature-icon"><svg aria-hidden="true"><use href="#w-shield"/></svg></span>
+          <h3>本地优先，不追踪</h3>
+          <p>正文只在你点击时读取；稿件、设置、翻译缓存都保存在本机。密钥不联网同步，也不会上传到所选服务商之外的任何地方。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 翻译引擎 -->
+    <section class="w-container section" id="engines" aria-labelledby="engines-title">
+      <div class="section-head">
+        <span class="eyebrow">TRANSLATION ENGINES</span>
+        <h2 id="engines-title">翻译引擎，按你的方式选</h2>
+        <p>默认自动选择，开箱即用；需要更高质量的译文时，换成你自己的大模型。</p>
+      </div>
+      <div class="engine-grid">
+        <article class="engine-card is-primary">
+          <div class="engine-head"><h3>自动选择</h3><span class="engine-badge">默认</span></div>
+          <p>Chrome 内置模型就绪时离线翻译；否则自动使用免费在线翻译，不打断使用。</p>
+          <span class="engine-fit">适合：不想配置任何东西</span>
+        </article>
+        <article class="engine-card">
+          <div class="engine-head"><h3>浏览器内置</h3><span class="engine-badge">离线</span></div>
+          <p>Chrome 自带翻译模型，免费、文本不出本机；首次使用可能需要下载语言包。</p>
+          <span class="engine-fit">适合：注重隐私与离线</span>
+        </article>
+        <article class="engine-card">
+          <div class="engine-head"><h3>免费在线</h3><span class="engine-badge">免配置</span></div>
+          <p>MyMemory 公共接口，无需账号；文本会发送给第三方，匿名额度约每天 5000 字符。</p>
+          <span class="engine-fit">适合：偶尔翻译、临时使用</span>
+        </article>
+        <article class="engine-card">
+          <div class="engine-head"><h3>AI 大模型</h3><span class="engine-badge is-ai">可扩展</span></div>
+          <p>OpenAI 兼容接口：DeepSeek、通义千问、Kimi、智谱、硅基流动、Ollama 本地模型，或任何自建网关。</p>
+          <span class="engine-fit">适合：长文、术语多、要更自然</span>
+        </article>
+      </div>
+      <p class="engine-note">要接入新协议？在 <code>extension/lib/providers.js</code> 中调用 <code>registerProvider(id, { translateBatch })</code> 注册适配器，即可在设置里选用。</p>
+    </section>
+
+    <!-- 隐私 -->
+    <section class="w-container" id="privacy" aria-labelledby="privacy-title">
+      <div class="privacy-banner">
+        <span class="privacy-icon"><svg aria-hidden="true"><use href="#w-shield"/></svg></span>
+        <div>
+          <h2 id="privacy-title">你的阅读，只属于你</h2>
+          <p>声译不会收集浏览记录，也没有统计 SDK。提取正文、朗读、翻译都只在你主动点击时发生；朗读文本只发往微软 Edge 朗读服务，翻译文本只发往你在设置里选择的翻译引擎。API Key 与翻译缓存只保存在这台电脑的浏览器本地存储中。</p>
+          <div class="privacy-points">
+            <span><svg aria-hidden="true"><use href="#w-check"/></svg>按需注入正文提取，不常驻页面</span>
+            <span><svg aria-hidden="true"><use href="#w-check"/></svg>语音桥只监听本机 127.0.0.1</span>
+            <span><svg aria-hidden="true"><use href="#w-check"/></svg>无账号、无追踪、无云端同步</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="w-footer">
+    <div class="w-container w-footer-inner">
+      <span class="footer-brand">声译 <i>·</i> 让每一段文字，都有声音。</span>
+      <span class="footer-meta">v<span id="version-text">1.0.0</span> · 本地优先的 Chrome 朗读与翻译扩展 · 空格键播放 / 暂停</span>
+    </div>
+  </footer>
+
+  <script type="module" src="./welcome.js"></script>
+</body>
+</html>

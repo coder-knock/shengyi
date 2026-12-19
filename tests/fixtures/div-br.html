@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>没有 article 标签的老式文章页</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; background: #fafafa; }
+    .page { width: 760px; margin: 0 auto; padding: 24px; }
+    .side { float: right; width: 200px; }
+    .ad { display: none; }
+    .pagination { margin-top: 30px; }
+  </style>
+</head>
+<body>
+  <div class="site-header"><a href="#">老站首页</a> | <a href="#">登录</a> | <a href="#">注册</a></div>
+
+  <div class="page">
+    <div class="side">
+      <div class="side-title">热门文章</div>
+      <a href="#">侧栏链接一</a><br><a href="#">侧栏链接二</a><br><a href="#">侧栏链接三</a>
+    </div>
+
+    <div class="article-title">没有 article 标签的老式文章页</div>
+
+    <div class="text-content">
+      老式网站常常不用段落标签，而是用一个 div 加上几个换行来分段，这并不代表内容没有价值。<br><br>
+      这类页面把每一句话都写在同一个容器里，阅读器如果只认 p 标签，就会把整篇文章都漏掉。<br><br>
+      所以提取正文时要看浏览器真正渲染出来的文字，把连续的空行当作段落边界，而不是只盯着标签名。<br><br>
+      最后一段用来确认长段落也能被完整拆开，不会和前面的内容粘成一大块，也不会丢掉任何一句。
+    </div>
+
+    <div class="ad"><p>这是一条隐藏广告，不应该出现在提取结果里，也不应该被朗读出来。</p></div>
+    <div class="pagination"><a href="#">上一页</a> <a href="#">1</a> <a href="#">2</a> <a href="#">下一页</a></div>
+  </div>
+
+  <div class="footer">关于我们 · 联系方式 · 版权声明</div>
+</body>
+</html>

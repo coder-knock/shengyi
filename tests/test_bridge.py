@@ -1,0 +1,197 @@
+"""声译 · 本地语音桥单元 / 回环 HTTP 测试（不访问微软服务，使用假合成器）。
+
+运行：
+    python3 tests/test_bridge.py -v
+"""
+import importlib.util
+import json
+import pathlib
+import sys
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SPEC = importlib.util.spec_from_file_location("shengyi_bridge", ROOT / "bridge" / "server.py")
+bridge = importlib.util.module_from_spec(SPEC)
+sys.modules["shengyi_bridge"] = bridge
+SPEC.loader.exec_module(bridge)
+
+
+class BridgeUnitTests(unittest.TestCase):
+    def test_normalize_rate(self):
+        self.assertEqual(bridge.normalize_rate(None), "+0%")
+        self.assertEqual(bridge.normalize_rate("0%"), "+0%")
+        self.assertEqual(bridge.normalize_rate("-20%"), "-20%")
+        self.assertEqual(bridge.normalize_rate("+100%"), "+100%")
+        self.assertEqual(bridge.normalize_rate("15%"), "+15%")
+        for bad in ("fast", "+101%", "-91%", "+10"):
+            with self.assertRaises(ValueError):
+                bridge.normalize_rate(bad)
+
+    def test_normalize_pitch(self):
+        self.assertEqual(bridge.normalize_pitch(None), "+0Hz")
+        self.assertEqual(bridge.normalize_pitch("-5Hz"), "-5Hz")
+        self.assertEqual(bridge.normalize_pitch("10Hz"), "+10Hz")
+        for bad in ("high", "+51Hz", "-51Hz"):
+            with self.assertRaises(ValueError):
+                bridge.normalize_pitch(bad)
+
+    def test_sanitize_text(self):
+        self.assertEqual(bridge.sanitize_text("  你好，世界。 \n"), "你好，世界。")
+        self.assertEqual(bridge.sanitize_text("Hello\x00world"), "Hello world")
+        for bad in ("", "   ", "——……！！", "x" * (bridge.MAX_TEXT_CHARS + 1), 123, None):
+            with self.assertRaises(ValueError):
+                bridge.sanitize_text(bad)
+
+    def test_voice_regex(self):
+        for good in (
+            "zh-CN-XiaoxiaoNeural",
+            "zh-CN-liaoning-XiaobeiNeural",
+            "en-US-AvaMultilingualNeural",
+            "en-GB-HollieNeural",
+        ):
+            self.assertRegex(good, bridge.VOICE_RE)
+        for bad in ("../voices", "zh-CN", "zh CN voice", "zh-CN-XiaoxiaoNeural;rm", "", "a-b"):
+            self.assertIsNone(bridge.VOICE_RE.match(bad), bad)
+
+    def test_cache_evicts_oldest_and_respects_byte_limit(self):
+        cache = bridge.TTSCache(max_entries=2, max_bytes=10)
+        cache.put("a", b"1234")
+        cache.put("b", b"5678")
+        self.assertEqual(cache.get("a"), b"1234")  # a 变成最近使用
+        cache.put("c", b"abcd")  # 淘汰 b
+        self.assertIsNone(cache.get("b"))
+        self.assertEqual(cache.get("c"), b"abcd")
+        cache.put("huge", b"x" * 11)  # 超过单条上限，不缓存
+        self.assertIsNone(cache.get("huge"))
+        self.assertEqual(cache.stats()["entries"], 2)
+
+    def test_cache_key_changes_with_voice_or_rate(self):
+        key1 = bridge.cache_key("你好", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+        key2 = bridge.cache_key("你好", "zh-CN-YunxiNeural", "+0%", "+0Hz")
+        key3 = bridge.cache_key("你好", "zh-CN-XiaoxiaoNeural", "+20%", "+0Hz")
+        self.assertEqual(len({key1, key2, key3}), 3)
+
+    def test_friendly_errors(self):
+        self.assertEqual(bridge.friendly_tts_error(TimeoutError())[0], "TTS_TIMEOUT")
+        self.assertEqual(bridge.friendly_tts_error(RuntimeError("No audio was received"))[0], "TTS_NO_AUDIO")
+        self.assertEqual(bridge.friendly_tts_error(OSError("Cannot connect to host"))[0], "TTS_NETWORK")
+
+
+class BridgeHttpTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        bridge.TTS_CACHE = bridge.TTSCache()
+        bridge.VOICE_CACHE = bridge.VoiceCache()
+        cls.fake_calls = []
+
+        def fake_synthesize(text, voice, rate, pitch):
+            cls.fake_calls.append((text, voice, rate, pitch))
+            return b"ID3FAKEAUDIO" + text.encode("utf-8")
+
+        cls.original_synthesize = bridge.synthesize
+        bridge.synthesize = fake_synthesize
+        bridge.TTS_CACHE._data.clear()
+        bridge.TTS_CACHE._bytes = 0
+        cls.server = bridge.BridgeServer(("127.0.0.1", 0), bridge.BridgeHandler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        bridge.synthesize = cls.original_synthesize
+
+    def request(self, path, method="GET", body=None, headers=None):
+        data = None
+        if body is not None:
+            data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        req_headers = {"Content-Type": "application/json"}
+        if headers:
+            req_headers.update(headers)
+        req = urllib.request.Request("http://127.0.0.1:{}{}".format(self.port, path), data=data, headers=req_headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, dict(resp.headers), resp.read()
+        except urllib.error.HTTPError as err:
+            return err.code, dict(err.headers), err.read()
+
+    def test_health(self):
+        status, _headers, body = self.request("/health")
+        payload = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["service"], "shengyi-tts-bridge")
+        self.assertIn("edge_tts", payload)
+
+    def test_synthesize_and_cache(self):
+        payload = {"text": "你好，声译。", "voice": "zh-CN-XiaoxiaoNeural", "rate": "+0%"}
+        status, headers, body = self.request("/synthesize", "POST", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Content-Type"), "audio/mpeg")
+        self.assertEqual(headers.get("X-Cache"), "MISS")
+        self.assertTrue(body.startswith(b"ID3FAKEAUDIO"))
+        status, headers, _body = self.request("/synthesize", "POST", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("X-Cache"), "HIT")
+        self.assertEqual(len(self.fake_calls), 1)
+
+    def test_cors_extension_origin_allowed(self):
+        origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+        status, headers, _body = self.request("/health", headers={"Origin": origin})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), origin)
+        status, headers, body = self.request("/synthesize", "OPTIONS", headers={"Origin": origin})
+        self.assertEqual(status, 204)
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), origin)
+
+    def test_web_origin_is_rejected(self):
+        status, _headers, body = self.request("/synthesize", "POST", {"text": "hi", "voice": "en-US-AriaNeural"}, headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body)["error"], "FORBIDDEN_ORIGIN")
+        status, _headers, _body = self.request("/health", headers={"Origin": "http://localhost:3000"})
+        self.assertEqual(status, 403)
+        status, _headers, _body = self.request("/synthesize", "OPTIONS", headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+
+    def test_invalid_requests(self):
+        status, _headers, body = self.request("/synthesize", "POST", b"{not json")
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "INVALID_JSON")
+
+        status, _headers, body = self.request("/synthesize", "POST", {"text": "——……", "voice": "en-US-AriaNeural"})
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"], "INVALID_PARAM")
+
+        status, _headers, _body = self.request("/synthesize", "POST", {"text": "hello", "voice": "bad voice"})
+        self.assertEqual(status, 400)
+
+        status, _headers, _body = self.request("/synthesize", "POST", {"text": "hello", "voice": "en-US-AriaNeural", "rate": "+500%"})
+        self.assertEqual(status, 400)
+
+        status, _headers, _body = self.request("/unknown")
+        self.assertEqual(status, 404)
+
+    def test_synthesis_failure_maps_to_502(self):
+        original = bridge.synthesize
+
+        def failing(*_args):
+            raise OSError("Cannot connect to host")
+
+        bridge.synthesize = failing
+        try:
+            status, _headers, body = self.request("/synthesize", "POST", {"text": "网络失败测试", "voice": "zh-CN-XiaoxiaoNeural"})
+            self.assertEqual(status, 502)
+            payload = json.loads(body)
+            self.assertEqual(payload["error"], "TTS_NETWORK")
+            self.assertIn("无法连接", payload["message"])
+        finally:
+            bridge.synthesize = original
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

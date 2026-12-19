@@ -1,0 +1,653 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <base href="/extension/sidepanel/">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>声译 · 朗读与翻译</title>
+  <link rel="stylesheet" href="../styles/theme.css">
+  <link rel="stylesheet" href="./sidepanel.css">
+</head>
+<body>
+  <!-- 图标库：全部为静态内联 SVG，不依赖外部资源 -->
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M20 11a8 8 0 0 0-14.2-4.8L4 8M4 4v4h4M4 13a8 8 0 0 0 14.2 4.8L20 16M20 20v-4h-4"/>
+    </symbol>
+    <symbol id="i-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8.5 9h7M8.5 12h7M8.5 15h4.5"/>
+    </symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="6" y="5" width="12" height="15" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 11h6M9 15h4"/>
+    </symbol>
+    <symbol id="i-translate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 5h9M8.5 3v2M6 5c.5 3.1 2.6 5.7 5.3 7.3M11.2 5c-.7 3.4-3 6.3-6.4 8M13 20l4.2-10.5L21.4 20M14.5 16.4h5.4"/>
+    </symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4.5 9.8v4.4h3.1l4.4 3.5V6.3L7.6 9.8H4.5zM15.6 9a4.2 4.2 0 0 1 0 6M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/>
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 4v11M7.5 10.8l4.5 4.5 4.5-4.5M5 19.5h14"/>
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+      <path d="M8.2 5.4v13.2L19 12z"/>
+    </symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round">
+      <rect x="7.5" y="5.5" width="3.4" height="13" rx="1"/><rect x="13.1" y="5.5" width="3.4" height="13" rx="1"/>
+    </symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M7.5 6.5v11" fill="none"/><path d="M17.5 6.8v10.4L9.5 12z"/>
+    </symbol>
+    <symbol id="i-next" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M16.5 6.5v11" fill="none"/><path d="M6.5 6.8v10.4l8-5.2z"/>
+    </symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="8.5" y="8.5" width="10.5" height="10.5" rx="2"/><path d="M15.5 8.5V7A2 2 0 0 0 13.5 5H7a2 2 0 0 0-2 2v6.5a2 2 0 0 0 2 2h1.5"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <path d="M6 6l12 12M18 6L6 18"/>
+    </symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.6 12S6.1 5.8 12 5.8 21.4 12 21.4 12 17.9 18.2 12 18.2 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="2.8"/>
+    </symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 4l16 16M9.8 5.4c.7-.2 1.5-.3 2.2-.3 5.9 0 9.4 6.2 9.4 6.2a16.6 16.6 0 0 1-3 3.8M6.4 7.2C4 9 2.6 11.3 2.6 11.3s3.5 6.2 9.4 6.2c1.5 0 2.9-.4 4.1-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 12.5l4.5 4.5L19 7.5"/>
+    </symbol>
+    <symbol id="i-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 5h5v5M19 5l-8 8M11 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M7 3.5h7l4 4V20a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20V5A1.5 1.5 0 0 1 7.5 3.5z"/><path d="M14 3.5V8h4.5M9.5 12h5M9.5 16h5"/>
+    </symbol>
+  </svg>
+
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand" aria-label="声译">
+        <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="brand-text">
+          <span class="brand-name">声译</span>
+          <span class="brand-en">READ · TRANSLATE</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="bridge-status" class="status-pill is-checking" title="点击查看语音服务设置">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="bridge-status-text">语音服务检查中</span>
+        </button>
+        <button type="button" id="open-settings" class="icon-btn" aria-label="打开设置" title="设置">
+          <svg aria-hidden="true"><use href="#i-sliders"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="page-change-bar" class="page-change-bar" hidden>
+      <span>当前标签页已切换</span>
+      <button type="button" id="reextract-btn" class="chip-btn accent">提取新页面</button>
+    </div>
+
+    <main class="main" id="main-scroll">
+      <section class="material-card" aria-labelledby="material-title">
+        <div class="material-top">
+          <div class="material-tags">
+            <span class="source-badge" id="source-badge">等待提取</span>
+            <span class="material-meta" id="material-meta"></span>
+          </div>
+          <div class="material-actions" role="group" aria-label="素材来源">
+            <button type="button" id="extract-btn" class="chip-btn" title="提取当前网页正文并自动朗读">
+              <svg aria-hidden="true"><use href="#i-refresh"/></svg><span>提取本页</span>
+            </button>
+            <button type="button" id="selection-btn" class="chip-btn" title="朗读或翻译当前网页中选中的文字">
+              <svg aria-hidden="true"><use href="#i-selection"/></svg><span>读选中</span>
+            </button>
+            <button type="button" id="paste-btn" class="chip-btn" title="粘贴任意文本进行朗读或翻译">
+              <svg aria-hidden="true"><use href="#i-paste"/></svg><span>粘贴</span>
+            </button>
+          </div>
+        </div>
+
+        <h1 id="material-title" class="material-title">把网页，变成可以听的声音。</h1>
+        <p id="material-byline" class="material-byline" hidden></p>
+
+        <!-- 同语言段提取：混合语言素材只朗读/翻译所选语言段 -->
+        <div class="lang-filter" id="lang-filter" role="group" aria-label="同语言段提取" hidden>
+          <span class="lang-filter-label">同语言段</span>
+          <div class="lang-filter-buttons" id="lang-filter-buttons"></div>
+          <span class="lang-filter-note" id="lang-filter-note">只朗读与翻译所选语言段</span>
+        </div>
+
+        <div class="translate-panel" id="translate-panel">
+          <div class="translate-row">
+            <label class="field-inline" for="target-lang">
+              <span class="field-inline-label">译为</span>
+              <span class="select-wrap target-select-wrap">
+                <select id="target-lang" class="select" aria-label="翻译目标语言"></select>
+              </span>
+            </label>
+            <button type="button" id="engine-chip" class="engine-chip" title="点击配置翻译引擎">自动选择</button>
+          </div>
+
+          <div class="translate-action" id="translate-idle">
+            <button type="button" id="translate-btn" class="btn primary translate-main-btn">
+              <svg aria-hidden="true"><use href="#i-translate"/></svg>
+              <span id="translate-btn-label">一键翻译</span>
+            </button>
+          </div>
+
+          <div class="translate-progress" id="translate-progress" hidden>
+            <div class="progress-head">
+              <span id="translate-progress-text">正在翻译…</span>
+              <span id="translate-progress-count"></span>
+            </div>
+            <progress id="translate-progress-bar" class="native-progress" max="100" value="0"></progress>
+            <div class="progress-actions">
+              <span id="translate-download-hint" class="field-hint" hidden></span>
+              <button type="button" id="cancel-translate-btn" class="btn ghost small">取消翻译</button>
+            </div>
+          </div>
+
+          <div class="translate-done" id="translate-done" hidden>
+            <div class="view-toggle" role="group" aria-label="译文显示方式">
+              <button type="button" class="view-btn" data-view="bilingual">对照</button>
+              <button type="button" class="view-btn" data-view="translation">仅译文</button>
+              <button type="button" class="view-btn" data-view="source">仅原文</button>
+            </div>
+            <div class="done-actions">
+              <button type="button" id="copy-translation-btn" class="icon-btn" aria-label="复制译文" title="复制译文">
+                <svg aria-hidden="true"><use href="#i-copy"/></svg>
+              </button>
+              <button type="button" id="retranslate-btn" class="btn ghost small" title="重新翻译当前内容">
+                <svg aria-hidden="true"><use href="#i-refresh"/></svg><span>重译</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="translate-notice" class="inline-notice info" hidden></div>
+        </div>
+
+        <!-- 预朗诵：按当前音色与语速提前合成整篇并缓存，之后可直接播放 -->
+        <div class="preload-panel" id="preload-panel" hidden>
+          <div class="preload-row">
+            <button type="button" id="preload-btn" class="preload-btn">
+              <svg aria-hidden="true"><use id="preload-icon-use" href="#i-download"/></svg>
+              <span id="preload-btn-label">预朗诵</span>
+            </button>
+            <span class="preload-hint" id="preload-hint">按当前音色与语速提前合成，之后点播放直接出声。</span>
+          </div>
+          <div class="preload-progress" id="preload-progress" hidden>
+            <progress id="preload-progress-bar" class="native-progress" max="100" value="0"></progress>
+            <span id="preload-progress-count" class="preload-progress-count">0 / 0 段</span>
+            <button type="button" id="preload-stop-btn" class="text-btn">停止预朗诵</button>
+          </div>
+        </div>
+
+        <div id="material-notice" class="inline-notice warn" hidden></div>
+      </section>
+
+      <section class="reader-section" aria-label="朗读稿">
+        <div class="reader-head">
+          <div class="reader-head-title">
+            <span class="eyebrow">READER</span>
+            <span id="reader-count-label">朗读稿</span>
+          </div>
+          <div class="reader-head-side">
+            <span id="reader-status" class="reader-status"></span>
+            <button type="button" id="notion-excerpt-btn" class="notion-chip" title="把好词好句摘抄到 Notion，可选附语音">
+              <span class="notion-n" aria-hidden="true">N</span><span>摘抄到 Notion</span>
+            </button>
+          </div>
+        </div>
+        <div id="reader-content" class="reader-content"></div>
+
+        <div id="reader-empty" class="empty-state" hidden>
+          <div class="empty-orb" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <h2 id="empty-title">还没有朗读素材</h2>
+          <p id="empty-desc">打开任意文章页，点击「提取本页」；也可以选中一段文字，或直接粘贴文本。</p>
+          <div class="empty-actions">
+            <button type="button" id="empty-extract-btn" class="btn primary">提取当前页面</button>
+            <button type="button" id="empty-paste-btn" class="btn ghost">粘贴文本</button>
+          </div>
+        </div>
+
+        <div id="reader-loading" class="reader-skeleton" hidden aria-hidden="true">
+          <span class="skeleton-line w-92"></span>
+          <span class="skeleton-line w-100"></span>
+          <span class="skeleton-line w-84"></span>
+          <span class="skeleton-line w-96"></span>
+          <span class="skeleton-line w-62"></span>
+        </div>
+      </section>
+    </main>
+
+    <footer class="player" id="player" aria-label="朗读播放器">
+      <div class="player-progress-row">
+        <input type="range" id="seek-range" class="range seek-range" min="0" max="100" step="1" value="0" aria-label="朗读进度（按段落跳转）" disabled>
+      </div>
+
+      <div class="player-main-row">
+        <div class="transport" role="group" aria-label="播放控制">
+          <button type="button" id="prev-btn" class="icon-btn transport-mini" aria-label="上一段" title="上一段" disabled>
+            <svg aria-hidden="true"><use href="#i-prev"/></svg>
+          </button>
+          <button type="button" id="play-btn" class="play-btn" aria-label="开始朗读" title="播放 / 暂停（空格键）" disabled>
+            <svg class="play-icon" aria-hidden="true"><use id="play-icon-use" href="#i-play"/></svg>
+            <span class="play-spinner" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="next-btn" class="icon-btn transport-mini" aria-label="下一段" title="下一段" disabled>
+            <svg aria-hidden="true"><use href="#i-next"/></svg>
+          </button>
+        </div>
+
+        <div class="voice-box">
+          <label class="visually-hidden" for="voice-select">朗读音色</label>
+          <span class="select-wrap voice-select-wrap">
+            <select id="voice-select" class="select voice-select"></select>
+          </span>
+          <button type="button" id="preview-voice-btn" class="preview-btn" title="试听当前音色" aria-label="试听当前音色">
+            <svg aria-hidden="true"><use href="#i-volume"/></svg><span id="preview-voice-label">试听</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="player-speed-row">
+        <label class="speed-label" for="rate-slider">语速</label>
+        <input type="range" id="rate-slider" class="range speed-range" min="0.5" max="2" step="0.05" value="1" aria-label="朗读语速">
+        <output id="rate-value" class="rate-value" for="rate-slider">1.00×</output>
+      </div>
+
+      <div class="player-foot">
+        <span id="player-status-text" class="player-status" aria-live="polite">提取一段文字，开始听</span>
+        <div class="read-side-toggle" id="read-side-toggle" role="group" aria-label="朗读原文或译文" hidden>
+          <button type="button" class="side-btn" data-read-side="source">读原文</button>
+          <button type="button" class="side-btn" data-read-side="translation">读译文</button>
+        </div>
+        <span id="player-chunk-info" class="player-chunk-info"></span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- 设置对话框 -->
+  <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h2 id="settings-title">设置</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="关闭设置">
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <div class="dialog-body">
+        <div class="tabs" role="tablist" aria-label="设置分类">
+          <button type="button" class="tab-btn" id="tab-voice" role="tab" aria-selected="true" aria-controls="panel-voice">语音服务</button>
+          <button type="button" class="tab-btn" id="tab-translate" role="tab" aria-selected="false" aria-controls="panel-translate" tabindex="-1">翻译模型</button>
+          <button type="button" class="tab-btn" id="tab-notion" role="tab" aria-selected="false" aria-controls="panel-notion" tabindex="-1">Notion</button>
+          <button type="button" class="tab-btn" id="tab-general" role="tab" aria-selected="false" aria-controls="panel-general" tabindex="-1">通用</button>
+        </div>
+
+        <div id="settings-error" class="inline-notice error" hidden style="margin-bottom: 14px;"></div>
+
+        <!-- 语音服务 -->
+        <section id="panel-voice" class="tab-panel" role="tabpanel" aria-labelledby="tab-voice">
+          <div class="field">
+            <label class="field-label" for="bridge-url-input">本地语音服务地址</label>
+            <div class="field-row">
+              <input id="bridge-url-input" class="input" type="url" inputmode="url" placeholder="http://127.0.0.1:8765" autocomplete="off" spellcheck="false">
+              <button type="button" id="test-bridge-btn" class="btn ghost small">测试连接</button>
+            </div>
+            <p class="field-hint">由项目里的 <code>scripts/start-bridge.command</code> 启动，只在本机运行。</p>
+            <div id="bridge-test-result" class="inline-notice info" hidden></div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label class="field-label" for="setting-voice-zh">中文默认音色</label>
+              <span class="select-wrap select-block"><select id="setting-voice-zh" class="select"></select></span>
+            </div>
+            <div class="field">
+              <label class="field-label" for="setting-voice-en">英文默认音色</label>
+              <span class="select-wrap select-block"><select id="setting-voice-en" class="select"></select></span>
+            </div>
+          </div>
+
+          <label class="switch-row">
+            <span class="switch">
+              <input type="checkbox" id="setting-auto-voice" role="switch">
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+            <span class="switch-copy">
+              <span class="switch-title">按语言自动切换音色</span>
+              <span class="field-hint">中文素材用中文默认音色，英文素材用英文默认音色；仍可在播放器里临时更换。</span>
+            </span>
+          </label>
+
+          <!-- 分语言默认语速 -->
+          <div class="lang-rate-block">
+            <div class="lang-rate-head">
+              <span class="field-label" id="lang-rate-title">分语言默认语速</span>
+              <label class="switch-inline" for="setting-auto-rate">
+                <span class="switch">
+                  <input type="checkbox" id="setting-auto-rate" role="switch">
+                  <span class="switch-track" aria-hidden="true"></span>
+                </span>
+                <span class="switch-inline-text">切换语言时自动应用</span>
+              </label>
+            </div>
+            <p class="field-hint">中文可以慢一点、英文可以快一点；预朗诵与自动分批生成都按当前语言语速合成。播放器里临时拖动语速不会改动这里。</p>
+            <div class="lang-rate-list" role="group" aria-labelledby="lang-rate-title">
+              <div class="lang-rate-row"><label for="lang-rate-zh">中文</label><input type="range" id="lang-rate-zh" data-lang="zh" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-zh-value" for="lang-rate-zh">1.00×</output></div>
+              <div class="lang-rate-row"><label for="lang-rate-en">English</label><input type="range" id="lang-rate-en" data-lang="en" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-en-value" for="lang-rate-en">1.00×</output></div>
+              <div class="lang-rate-row"><label for="lang-rate-ja">日本語</label><input type="range" id="lang-rate-ja" data-lang="ja" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-ja-value" for="lang-rate-ja">1.00×</output></div>
+              <div class="lang-rate-row"><label for="lang-rate-ko">한국어</label><input type="range" id="lang-rate-ko" data-lang="ko" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-ko-value" for="lang-rate-ko">1.00×</output></div>
+              <div class="lang-rate-row"><label for="lang-rate-fr">Français</label><input type="range" id="lang-rate-fr" data-lang="fr" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-fr-value" for="lang-rate-fr">1.00×</output></div>
+              <div class="lang-rate-row"><label for="lang-rate-de">Deutsch</label><input type="range" id="lang-rate-de" data-lang="de" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-de-value" for="lang-rate-de">1.00×</output></div>
+              <div class="lang-rate-row"><label for="lang-rate-es">Español</label><input type="range" id="lang-rate-es" data-lang="es" class="range lang-rate-range" min="0.5" max="2" step="0.05" value="1"><output id="lang-rate-es-value" for="lang-rate-es">1.00×</output></div>
+            </div>
+          </div>
+
+          <div class="settings-actions">
+            <button type="button" id="refresh-voices-btn" class="btn ghost small">
+              <svg aria-hidden="true"><use href="#i-refresh"/></svg><span id="refresh-voices-label">加载完整音色库</span>
+            </button>
+            <span id="voice-catalog-info" class="field-hint"></span>
+          </div>
+
+          <div class="hint-card">
+            <div class="hint-card-title">启动语音服务</div>
+            <p>在项目目录双击 <code>scripts/start-bridge.command</code>，或在终端运行：</p>
+            <code class="code-block">./scripts/start-bridge.sh</code>
+            <p class="field-hint">保持终端窗口开启。首次使用需联网，语音由微软 Edge 朗读服务合成。</p>
+          </div>
+        </section>
+
+        <!-- 翻译模型 -->
+        <section id="panel-translate" class="tab-panel" role="tabpanel" aria-labelledby="tab-translate" hidden>
+          <fieldset class="fieldset">
+            <legend class="field-label">翻译方式</legend>
+            <div class="provider-list" id="provider-list">
+              <label class="provider-card">
+                <input type="radio" name="provider" value="auto">
+                <span class="provider-copy"><span class="provider-name">自动选择 <em>推荐</em></span><span class="provider-desc">浏览器内置模型就绪时离线翻译，否则自动使用免费在线翻译</span></span>
+              </label>
+              <label class="provider-card">
+                <input type="radio" name="provider" value="openai">
+                <span class="provider-copy"><span class="provider-name">AI 大模型</span><span class="provider-desc">OpenAI 兼容接口，可接 DeepSeek、通义千问、Kimi、智谱、Ollama 等</span></span>
+              </label>
+              <label class="provider-card">
+                <input type="radio" name="provider" value="builtin">
+                <span class="provider-copy"><span class="provider-name">浏览器内置翻译</span><span class="provider-desc">Chrome 本地模型，免费、文本不出本机；首次使用可能需要下载语言包</span></span>
+              </label>
+              <label class="provider-card">
+                <input type="radio" name="provider" value="mymemory">
+                <span class="provider-copy"><span class="provider-name">免费在线翻译</span><span class="provider-desc">MyMemory 公共接口，无需配置；文本会发送给第三方，有每日额度</span></span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div id="ai-config" class="ai-config" hidden>
+            <div class="field">
+              <label class="field-label" for="ai-preset">服务商预设</label>
+              <span class="select-wrap select-block"><select id="ai-preset" class="select"></select></span>
+              <p class="field-hint" id="ai-preset-hint">选择预设会自动填入接口地址与示例模型名，均可手动修改。</p>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ai-base-url">Base URL（OpenAI 兼容接口）</label>
+              <input id="ai-base-url" class="input" type="url" inputmode="url" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false">
+              <p class="field-hint">填到 <code>/v1</code> 即可，会自动补全 <code>/chat/completions</code>。</p>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ai-api-key">API Key</label>
+              <div class="secret-field">
+                <input id="ai-api-key" class="input" type="password" placeholder="sk-…（本地 Ollama 可留空）" autocomplete="off" spellcheck="false" aria-describedby="ai-key-hint">
+                <button type="button" id="ai-key-toggle" class="secret-toggle" aria-label="显示 API Key" aria-pressed="false" title="显示 API Key">
+                  <svg aria-hidden="true"><use id="ai-key-eye" href="#i-eye"/></svg>
+                </button>
+              </div>
+              <p class="field-hint" id="ai-key-hint">密钥只保存在这台电脑的浏览器本地存储里，不会同步到云端，也不会发给所选服务商之外的任何地方。</p>
+            </div>
+            <div class="field-grid">
+              <div class="field">
+                <label class="field-label" for="ai-model">模型名称</label>
+                <input id="ai-model" class="input" type="text" placeholder="deepseek-chat" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label class="field-label" for="ai-temperature">温度 <output id="ai-temperature-value" for="ai-temperature">0.2</output></label>
+                <input id="ai-temperature" class="range" type="range" min="0" max="1" step="0.1" value="0.2" aria-label="模型温度">
+                <p class="field-hint">越低越稳定，翻译建议 0.1–0.3。</p>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ai-custom-prompt">术语表 / 风格要求（可选）</label>
+              <textarea id="ai-custom-prompt" class="textarea" rows="2" maxlength="500" placeholder="例如：Agent 保留原文不译；人名按通行译法；语气简洁克制。"></textarea>
+            </div>
+            <div class="settings-actions">
+              <button type="button" id="test-ai-btn" class="btn ghost small">测试模型连接</button>
+              <span class="field-hint">发送一句英文并翻译成中文，验证地址、密钥与模型。</span>
+            </div>
+            <div id="ai-test-result" class="inline-notice info" hidden></div>
+          </div>
+        </section>
+
+        <!-- Notion 摘抄 -->
+        <section id="panel-notion" class="tab-panel" role="tabpanel" aria-labelledby="tab-notion" hidden>
+          <div class="field">
+            <label class="field-label" for="notion-token-input">Integration Token</label>
+            <div class="secret-field">
+              <input id="notion-token-input" class="input" type="password" placeholder="ntn_… 或 secret_…" autocomplete="off" spellcheck="false" aria-describedby="notion-token-hint">
+              <button type="button" id="notion-token-toggle" class="secret-toggle" aria-label="显示 Notion Token" aria-pressed="false" title="显示 Notion Token">
+                <svg aria-hidden="true"><use id="notion-token-eye" href="#i-eye"/></svg>
+              </button>
+            </div>
+            <p class="field-hint" id="notion-token-hint">在 notion.so/my-integrations 新建内部集成（开启 Read content、Insert content、Update content），复制 Token。密钥只保存在本机浏览器。</p>
+          </div>
+
+          <fieldset class="fieldset">
+            <legend class="field-label">摘抄保存到</legend>
+            <div class="provider-list" id="notion-target-list">
+              <label class="provider-card">
+                <input type="radio" name="notion-target" value="database">
+                <span class="provider-copy"><span class="provider-name">数据库 <em>推荐</em></span><span class="provider-desc">每条摘抄生成一页：摘抄标题、出处链接、日期，以及备注与语音块，方便检索回顾</span></span>
+              </label>
+              <label class="provider-card">
+                <input type="radio" name="notion-target" value="page">
+                <span class="provider-copy"><span class="provider-name">页面</span><span class="provider-desc">直接把摘抄、备注、出处与语音追加到指定页面末尾</span></span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="field">
+            <label class="field-label" for="notion-target-input"><span id="notion-target-label">数据库链接或 ID</span></label>
+            <input id="notion-target-input" class="input" type="text" placeholder="粘贴 Notion 链接或 32 位 ID" autocomplete="off" spellcheck="false">
+            <p class="field-hint" id="notion-target-hint">先在 Notion 中打开目标数据库（或页面）右上角「…」→「连接」，添加你的集成；粘贴链接会自动提取 32 位 ID。</p>
+            <div class="settings-actions">
+              <button type="button" id="notion-test-btn" class="btn ghost small">测试连接</button>
+              <button type="button" id="notion-create-db-btn" class="btn ghost small">用上面的父页面新建「声译摘抄」数据库</button>
+            </div>
+            <div id="notion-test-result" class="inline-notice info" hidden></div>
+          </div>
+
+          <label class="switch-row">
+            <span class="switch">
+              <input type="checkbox" id="notion-default-audio" role="switch">
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+            <span class="switch-copy">
+              <span class="switch-title">摘抄时默认附上语音</span>
+              <span class="field-hint">每次摘抄仍可在弹窗里单独取消；音频会上传到 Notion，并作为音频块附在摘抄页里。</span>
+            </span>
+          </label>
+
+          <div class="hint-card">
+            <div class="hint-card-title">三步连接 Notion</div>
+            <p>1. 打开 <code>notion.so/my-integrations</code> 新建内部集成，复制 Token；能力至少勾选 Read content、Insert content、Update content。</p>
+            <p>2. 在 Notion 里打开目标数据库或页面，点右上角「…」→「连接」→ 选择刚创建的集成。</p>
+            <p>3. 粘贴 Token 与目标链接，点「测试连接」成功后保存设置。没有现成数据库？在数据库模式粘贴一个父页面链接，点「新建『声译摘抄』数据库」。</p>
+          </div>
+        </section>
+
+        <!-- 通用 -->
+        <section id="panel-general" class="tab-panel" role="tabpanel" aria-labelledby="tab-general" hidden>
+          <label class="switch-row">
+            <span class="switch">
+              <input type="checkbox" id="setting-auto-extract" role="switch">
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+            <span class="switch-copy">
+              <span class="switch-title">打开侧边栏时自动提取当前页面</span>
+              <span class="field-hint">关闭后，需要手动点击「提取本页」。</span>
+            </span>
+          </label>
+
+          <label class="switch-row">
+            <span class="switch">
+              <input type="checkbox" id="setting-auto-read-translation" role="switch">
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+            <span class="switch-copy">
+              <span class="switch-title">翻译完成后自动切换到译文朗读</span>
+              <span class="field-hint">如果原文正在播放，会从头开始朗读译文。</span>
+            </span>
+          </label>
+
+          <label class="switch-row">
+            <span class="switch">
+              <input type="checkbox" id="setting-auto-pregen" role="switch">
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+            <span class="switch-copy">
+              <span class="switch-title">播放时自动分批预生成后续段落</span>
+              <span class="field-hint">开始朗读后，后台按批提前合成后面 4 段并随进度向前滚动，长文连续播放更流畅；生成的语音会缓存到本机。</span>
+            </span>
+          </label>
+
+          <div class="setting-line">
+            <div>
+              <div class="switch-title">翻译缓存</div>
+              <div class="field-hint" id="cache-info">尚无缓存</div>
+            </div>
+            <button type="button" id="clear-cache-btn" class="btn danger-ghost small">清空缓存</button>
+          </div>
+
+          <div class="setting-line">
+            <div>
+              <div class="switch-title">已缓存语音（预朗诵）</div>
+              <div class="field-hint" id="audio-cache-info">正在统计语音缓存…</div>
+            </div>
+            <button type="button" id="clear-audio-cache-btn" class="btn danger-ghost small">清空语音缓存</button>
+          </div>
+
+          <div class="setting-line">
+            <div>
+              <div class="switch-title">使用指南与示例文章</div>
+              <div class="field-hint">查看三步上手、快捷键说明与演示页面。</div>
+            </div>
+            <a class="btn ghost small" href="../welcome/welcome.html" target="_blank" rel="noopener">
+              <span>打开指南</span><svg aria-hidden="true"><use href="#i-external"/></svg>
+            </a>
+          </div>
+
+          <div class="hint-card">
+            <div class="hint-card-title">隐私说明</div>
+            <p>正文只在你点击提取、朗读或翻译时读取。稿件、设置与缓存保存在本机；Edge TTS 只把你的朗读文本发往微软朗读服务，翻译文本只发往你选择的翻译引擎。</p>
+          </div>
+        </section>
+      </div>
+
+      <div class="dialog-foot">
+        <span class="foot-note">空格键：播放 / 暂停</span>
+        <button type="button" class="btn ghost" data-close-dialog>取消</button>
+        <button type="button" id="save-settings-btn" class="btn primary">保存设置</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 粘贴文本对话框 -->
+  <dialog id="paste-dialog" class="dialog paste-dialog" aria-labelledby="paste-title" aria-describedby="paste-hint">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h2 id="paste-title">粘贴文本</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="关闭粘贴文本">
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <p class="dialog-desc" id="paste-hint">适合 PDF 复制内容、笔记或无法读取的页面。支持 Markdown 标题、列表与引用；内容只留在本机。</p>
+        <label class="visually-hidden" for="paste-textarea">要朗读或翻译的文本</label>
+        <textarea id="paste-textarea" class="textarea paste-textarea" rows="10" autofocus placeholder="把文字粘贴到这里，例如：&#10;&#10;## 小标题&#10;&#10;一段想听、想翻译的内容……"></textarea>
+        <p id="paste-error" class="inline-notice error" hidden style="margin-top: 10px;"></p>
+        <div class="paste-foot">
+          <span id="paste-count" class="field-hint">0 字</span>
+          <button type="button" id="paste-clear-btn" class="text-btn">清空</button>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="btn ghost" data-close-dialog>取消</button>
+        <button type="button" id="paste-confirm-btn" class="btn primary">载入文本</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 摘抄到 Notion 对话框 -->
+  <dialog id="notion-dialog" class="dialog notion-dialog" aria-labelledby="notion-dialog-title" aria-describedby="notion-dialog-desc">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h2 id="notion-dialog-title">摘抄到 Notion</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="关闭摘抄到 Notion">
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <div id="notion-dialog-status" class="inline-notice warn" hidden></div>
+        <p class="dialog-desc" id="notion-dialog-desc">收藏打动你的好词好句。可以只存文字，也可以同时把语音一起放进 Notion。</p>
+        <div class="field">
+          <div class="field-label"><label for="excerpt-text">摘抄内容</label><span class="field-hint" id="excerpt-count">0 字</span></div>
+          <textarea id="excerpt-text" class="textarea excerpt-textarea" rows="4" maxlength="4000" placeholder="输入或粘贴想收藏的句子…"></textarea>
+          <p class="field-hint" id="excerpt-source-hint"></p>
+        </div>
+        <div class="field">
+          <label class="field-label" for="excerpt-note">备注（可选）</label>
+          <textarea id="excerpt-note" class="textarea" rows="2" maxlength="1000" placeholder="为什么喜欢这句？或记下此刻的想法…"></textarea>
+        </div>
+        <label class="switch-row excerpt-audio-row">
+          <span class="switch">
+            <input type="checkbox" id="excerpt-attach-audio" role="switch" aria-describedby="excerpt-audio-hint">
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+          <span class="switch-copy">
+            <span class="switch-title">同时附上语音</span>
+            <span class="field-hint" id="excerpt-audio-hint">用当前音色与语速合成 MP3，上传到 Notion 音频块。</span>
+          </span>
+        </label>
+        <div id="notion-progress" class="translate-progress" hidden>
+          <div class="progress-head">
+            <span id="notion-progress-text" aria-live="polite">正在保存…</span>
+            <span id="notion-progress-count"></span>
+          </div>
+          <progress id="notion-progress-bar" class="native-progress" max="100" value="0"></progress>
+          <div class="progress-actions">
+            <button type="button" id="notion-cancel-btn" class="btn ghost small">取消保存</button>
+          </div>
+        </div>
+        <div id="notion-result" class="inline-notice success" hidden></div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="notion-settings-btn" class="btn ghost small foot-start">Notion 设置</button>
+        <button type="button" class="btn ghost" data-close-dialog>关闭</button>
+        <button type="button" id="notion-save-btn" class="btn primary">保存到 Notion</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/preview/mock-chrome.js"></script>
+  <script type="module" src="./sidepanel.js"></script>
+</body>
+</html>

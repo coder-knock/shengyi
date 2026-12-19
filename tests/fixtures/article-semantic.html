@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>把长文章读薄，也读厚 - 示例站</title>
+  <meta property="og:title" content="把长文章读薄，也读厚">
+  <meta property="og:site_name" content="示例站">
+  <style>
+    body { font-family: sans-serif; margin: 0; }
+    .layout { max-width: 1000px; margin: 0 auto; padding: 20px; display: flex; gap: 30px; }
+    article { flex: 1; }
+    aside { width: 240px; }
+    .mobile-only { display: none; }
+    .collapsed { visibility: hidden; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="logo">示例站</div>
+    <nav><a href="#">首页</a><a href="#">专栏</a><a href="#">关于我们</a></nav>
+  </header>
+  <div class="breadcrumb"><a href="#">首页</a> &gt; <a href="#">阅读</a> &gt; 正文</div>
+
+  <div class="layout">
+    <main>
+      <article class="post">
+        <header class="post-header">
+          <h1>把长文章读薄，也读厚</h1>
+          <p class="dek">真正有用的阅读，不是更快地扫完，而是知道哪里值得停下来。</p>
+          <div class="byline">作者 示例编辑部 · 2026-12-19 · 约 5 分钟</div>
+        </header>
+
+        <div class="post-body">
+          <p>第一段正文：拿到一篇长文，先别急着从第一个字读到最后一个字，先看看它的骨架。</p>
+          <p class="duplicate-source">第二段正文：小标题和第一句话，往往已经把作者想说的话交代了大半。</p>
+
+          <h2>小标题一：先看结构</h2>
+          <p>第三段正文：把每一节的第一句和最后一句连起来读，你会得到一条比目录更清楚的地图。</p>
+
+          <blockquote>引用句：读得慢一点，不是为了记住更多，而是为了漏掉更少。</blockquote>
+
+          <ul>
+            <li>要点甲：先读标题与导语，判断这篇值不值得读。</li>
+            <li>要点乙：再读每节首尾，把论证的骨架拎出来。</li>
+          </ul>
+
+          <div class="mobile-only">
+            <p>隐藏的移动端重复内容不应该出现，它只是为小屏幕准备的副本。</p>
+          </div>
+          <p class="collapsed">折叠隐藏的内容也不应该出现，因为读者根本没有展开它。</p>
+
+          <h2>小标题二：再读细节</h2>
+          <p>第四段正文：骨架立住之后，再回到你真正关心的段落，一句一句地读，遇到例子就停一下。</p>
+          <p class="duplicate-source">第二段正文：小标题和第一句话，往往已经把作者想说的话交代了大半。</p>
+          <p>结尾段正文：读薄，是知道哪里可以快；读厚，是知道哪里必须慢。</p>
+
+          <div class="post-tags"><span>阅读</span><span>方法</span></div>
+        </div>
+
+        <footer class="post-footer">本文由示例站编辑部整理发布</footer>
+      </article>
+
+      <section class="comments">
+        <h2>网友评论</h2>
+        <p>评论区噪音一：这篇文章写得太好了，我抢到了沙发，强烈推荐给大家。</p>
+        <p>评论区噪音二：沙发被别人抢了，那我坐板凳，顺便凑满十五个字。</p>
+      </section>
+    </main>
+
+    <aside class="sidebar">
+      <h2>相关推荐</h2>
+      <ul>
+        <li><a href="#">推荐文章一：如何在通勤路上读完一本书</a></li>
+        <li><a href="#">推荐文章二：碎片化时代的深度阅读</a></li>
+        <li><a href="#">推荐文章三：做笔记的正确姿势</a></li>
+      </ul>
+    </aside>
+  </div>
+
+  <footer class="site-footer">版权所有 © 示例站 · 未经授权请勿转载</footer>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+
+# 打包产物（由源码重新生成）
+*.zip
+
+# 本地验收截图（docs/ 中只保留下精选截图）
+/shots/
+
+# 编辑器 / 临时文件
+*.log
+*.swp
+.vscode/
+.idea/

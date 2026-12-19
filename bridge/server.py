@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+"""声译 · Edge TTS 本地语音桥。
+
+只监听本机回环地址，为「声译」Chrome 扩展提供：
+  GET  /health      健康检查
+  GET  /voices      音色列表（在线拉取，带缓存）
+  POST /synthesize  {text, voice, rate, pitch} -> audio/mpeg
+
+依赖：Python 3.9+ 与 edge-tts>=7.0.0（见 requirements.txt）。
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import re
+import sys
+import threading
+import time
+import traceback
+from collections import OrderedDict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, Optional, Tuple
+
+VERSION = "1.0.0"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+
+try:
+    import edge_tts
+except ImportError:  # pragma: no cover - 启动时直接提示
+    sys.stderr.write(
+        "\n[声译] 缺少依赖 edge-tts。请先运行：\n"
+        "  python3 -m pip install -r bridge/requirements.txt\n\n"
+    )
+    raise SystemExit(1)
+
+try:
+    _EDGE_TTS_VERSION = getattr(edge_tts, "__version__", "unknown")
+except Exception:  # pragma: no cover
+    _EDGE_TTS_VERSION = "unknown"
+
+VERBOSE = False
+STARTED_AT = time.time()
+PORT = DEFAULT_PORT
+MAX_TEXT_CHARS = 2500
+MAX_BODY_BYTES = 32 * 1024
+VOICE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,24}){2,4}$")
+RATE_RE = re.compile(r"^([+-]?)(\d{1,3})%$")
+PITCH_RE = re.compile(r"^([+-]?)(\d{1,3})Hz$")
+SPEECH_CONTENT_RE = re.compile(r"[A-Za-z0-9\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+# 仅作为音色列表接口暂时不可用时的兜底，不参与合成。
+FALLBACK_VOICES = [
+    {"shortName": "zh-CN-XiaoxiaoNeural", "gender": "Female", "locale": "zh-CN", "personalities": ["Warm"]},
+    {"shortName": "zh-CN-YunxiNeural", "gender": "Male", "locale": "zh-CN", "personalities": ["Lively"]},
+    {"shortName": "zh-CN-XiaoyiNeural", "gender": "Female", "locale": "zh-CN", "personalities": ["Lively"]},
+    {"shortName": "zh-CN-YunjianNeural", "gender": "Male", "locale": "zh-CN", "personalities": ["Passion"]},
+    {"shortName": "zh-CN-YunyangNeural", "gender": "Male", "locale": "zh-CN", "personalities": ["Professional"]},
+    {"shortName": "en-US-AriaNeural", "gender": "Female", "locale": "en-US", "personalities": ["Positive", "Confident"]},
+    {"shortName": "en-US-AndrewNeural", "gender": "Male", "locale": "en-US", "personalities": ["Warm", "Confident"]},
+    {"shortName": "en-US-AvaMultilingualNeural", "gender": "Female", "locale": "en-US", "personalities": ["Expressive"]},
+    {"shortName": "en-US-EmmaMultilingualNeural", "gender": "Female", "locale": "en-US", "personalities": ["Cheerful"]},
+    {"shortName": "en-GB-SoniaNeural", "gender": "Female", "locale": "en-GB", "personalities": ["Friendly"]},
+    {"shortName": "en-GB-RyanNeural", "gender": "Male", "locale": "en-GB", "personalities": ["Friendly"]},
+]
+
+
+# ---------------------------------------------------------------------------
+# 缓存
+# ---------------------------------------------------------------------------
+class TTSCache:
+    """线程安全的音频 LRU 缓存，限制条目数与总字节数。"""
+
+    def __init__(self, max_entries: int = 64, max_bytes: int = 24 * 1024 * 1024) -> None:
+        self._data: "OrderedDict[str, bytes]" = OrderedDict()
+        self._bytes = 0
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
+        self._lock = threading.Lock()
+
+    def get(self, key: str) -> Optional[bytes]:
+        with self._lock:
+            value = self._data.get(key)
+            if value is None:
+                return None
+            self._data.move_to_end(key)
+            return value
+
+    def put(self, key: str, value: bytes) -> None:
+        if len(value) > self._max_bytes:
+            return
+        with self._lock:
+            old = self._data.pop(key, None)
+            if old is not None:
+                self._bytes -= len(old)
+            self._data[key] = value
+            self._bytes += len(value)
+            while len(self._data) > self._max_entries or self._bytes > self._max_bytes:
+                _, dropped = self._data.popitem(last=False)
+                self._bytes -= len(dropped)
+
+    def stats(self) -> Dict[str, int]:
+        with self._lock:
+            return {"entries": len(self._data), "bytes": self._bytes}
+
+
+class VoiceCache:
+    """音色列表缓存，避免每次打开设置都访问网络。"""
+
+    def __init__(self, ttl_seconds: int = 6 * 3600) -> None:
+        self._ttl = ttl_seconds
+        self._data: Optional[Tuple[float, list]] = None
+        self._lock = threading.Lock()
+
+    def get(self, refresh: bool = False) -> Optional[Tuple[list, bool]]:
+        with self._lock:
+            if not refresh and self._data is not None and time.time() - self._data[0] < self._ttl:
+                return list(self._data[1]), False
+        try:
+            raw = asyncio.run(_with_timeout(edge_tts.list_voices(), 25))
+            voices = []
+            for item in raw:
+                voices.append(
+                    {
+                        "shortName": item.get("ShortName", ""),
+                        "gender": item.get("Gender", ""),
+                        "locale": item.get("Locale", ""),
+                        "friendlyName": item.get("FriendlyName", ""),
+                        "personalities": (item.get("VoiceTag") or {}).get("VoicePersonalities") or [],
+                    }
+                )
+            voices = [v for v in voices if v["shortName"]]
+            if not voices:
+                raise RuntimeError("empty voice list")
+            with self._lock:
+                self._data = (time.time(), voices)
+            return list(voices), True
+        except Exception as exc:  # 网络失败时退回兜底或旧缓存
+            with self._lock:
+                if self._data is not None:
+                    return list(self._data[1]), False
+            if VERBOSE:
+                sys.stderr.write("[voices] fallback: {}\n".format(exc))
+            return [dict(v) for v in FALLBACK_VOICES], False
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._data[1]) if self._data else 0
+
+
+TTS_CACHE = TTSCache()
+VOICE_CACHE = VoiceCache()
+
+
+# ---------------------------------------------------------------------------
+# 业务逻辑
+# ---------------------------------------------------------------------------
+async def _with_timeout(coro: Any, seconds: float) -> Any:
+    return await asyncio.wait_for(coro, timeout=seconds)
+
+
+async def _synthesize_async(text: str, voice: str, rate: str, pitch: str) -> bytes:
+    communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+    buffer = bytearray()
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio" and chunk.get("data"):
+            buffer.extend(chunk["data"])
+    return bytes(buffer)
+
+
+def synthesize(text: str, voice: str, rate: str, pitch: str) -> bytes:
+    return asyncio.run(_with_timeout(_synthesize_async(text, voice, rate, pitch), 35))
+
+
+def normalize_rate(value: Any) -> str:
+    if value in (None, ""):
+        return "+0%"
+    match = RATE_RE.match(str(value).strip())
+    if not match:
+        raise ValueError("语速格式应为 +0%、-20% 或 +50%")
+    amount = int(match.group(2)) * (-1 if match.group(1) == "-" else 1)
+    if amount < -90 or amount > 100:
+        raise ValueError("语速需在 -90% 到 +100% 之间")
+    return "{:+d}%".format(amount)
+
+
+def normalize_pitch(value: Any) -> str:
+    if value in (None, ""):
+        return "+0Hz"
+    match = PITCH_RE.match(str(value).strip())
+    if not match:
+        raise ValueError("音调格式应为 +0Hz 或 -5Hz")
+    amount = int(match.group(2)) * (-1 if match.group(1) == "-" else 1)
+    if amount < -50 or amount > 50:
+        raise ValueError("音调需在 -50Hz 到 +50Hz 之间")
+    return "{:+d}Hz".format(amount)
+
+
+def sanitize_text(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("text 必须是字符串")
+    text = CONTROL_RE.sub(" ", value).strip()
+    if not text:
+        raise ValueError("朗读文本不能为空")
+    if len(text) > MAX_TEXT_CHARS:
+        raise ValueError("单次朗读文本不能超过 {} 个字符".format(MAX_TEXT_CHARS))
+    if not SPEECH_CONTENT_RE.search(text):
+        raise ValueError("文本中没有可朗读的内容")
+    return text
+
+
+def cache_key(text: str, voice: str, rate: str, pitch: str) -> str:
+    raw = "|".join((voice, rate, pitch, text)).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def friendly_tts_error(exc: BaseException) -> Tuple[str, str]:
+    """返回 (错误代码, 面向用户的中文说明)。"""
+    if isinstance(exc, asyncio.TimeoutError):
+        return "TTS_TIMEOUT", "语音合成超时，请检查网络后重试"
+    name = type(exc).__name__
+    message = str(exc)
+    lowered = (name + " " + message).lower()
+    if "noaudio" in lowered or "no audio" in lowered:
+        return "TTS_NO_AUDIO", "微软朗读服务没有返回音频，请更换音色或稍后重试"
+    if "connect" in lowered or "timeout" in lowered or "dns" in lowered or "ssl" in lowered or "proxy" in lowered:
+        return "TTS_NETWORK", "无法连接微软 Edge 朗读服务，请检查网络后重试"
+    if "403" in lowered or "401" in lowered or "forbidden" in lowered:
+        return "TTS_BLOCKED", "朗读服务拒绝了请求（可能因网络或服务策略变化），请稍后重试或更新 edge-tts"
+    return "TTS_FAILED", "语音合成失败：{}".format((message or name)[:160])
+
+
+# ---------------------------------------------------------------------------
+# HTTP 层
+# ---------------------------------------------------------------------------
+class BridgeHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "ShengyiVoiceBridge/" + VERSION
+    sys_version = ""
+
+    # -- 基础工具 ----------------------------------------------------------
+    def log_message(self, fmt: str, *args: Any) -> None:
+        if VERBOSE:
+            sys.stderr.write("[{}] {}\n".format(self.log_date_time_string(), fmt % args))
+
+    def _host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").strip().lower()
+        hostname = host.split(":")[0].strip("[]")
+        return hostname in ("127.0.0.1", "localhost", "::1")
+
+    def _origin(self) -> Optional[str]:
+        origin = self.headers.get("Origin")
+        return origin.strip() if origin else None
+
+    def _origin_allowed(self, origin: Optional[str]) -> bool:
+        # 允许扩展页面（chrome-extension://）与无 Origin 的本机工具（curl 等）；
+        # 拒绝普通网页的跨域调用，避免任意网站驱动本机合成服务。
+        if origin is None:
+            return True
+        return origin.startswith("chrome-extension://") or origin.startswith("extension://")
+
+    def _cors_headers(self, origin: Optional[str]) -> None:
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+
+    def _send_json(self, status: int, payload: Dict[str, Any], origin: Optional[str] = None) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._cors_headers(origin)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _error(self, status: int, code: str, message: str, origin: Optional[str] = None) -> None:
+        self._send_json(status, {"ok": False, "error": code, "message": message}, origin)
+
+    def _base_headers(self) -> bool:
+        """校验 Host / Origin，返回是否可继续。"""
+        if not self._host_ok():
+            self._send_json(403, {"ok": False, "error": "FORBIDDEN_HOST", "message": "仅允许通过 127.0.0.1 或 localhost 访问"})
+            return False
+        origin = self._origin()
+        if not self._origin_allowed(origin):
+            self._error(403, "FORBIDDEN_ORIGIN", "此服务只接受浏览器扩展或本机工具的请求", None)
+            return False
+        return True
+
+    def _origin_ok(self) -> Optional[str]:
+        origin = self._origin()
+        return origin if self._origin_allowed(origin) else None
+
+    # -- 路由 --------------------------------------------------------------
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        origin = self._origin()
+        if not self._host_ok() or not self._origin_allowed(origin):
+            self._error(403, "FORBIDDEN_ORIGIN", "跨域来源不被允许", None)
+            return
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self._cors_headers(origin)
+        self.end_headers()
+
+    def do_GET(self) -> None:  # noqa: N802
+        if not self._base_headers():
+            return
+        origin = self._origin_ok()
+        path = self.path.split("?", 1)[0]
+        if path == "/health":
+            stats = TTS_CACHE.stats()
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "service": "shengyi-tts-bridge",
+                    "version": VERSION,
+                    "edge_tts": _EDGE_TTS_VERSION,
+                    "python": sys.version.split()[0],
+                    "port": PORT,
+                    "uptime_s": round(time.time() - STARTED_AT, 1),
+                    "cache": stats,
+                    "voices_cached": VOICE_CACHE.count(),
+                },
+                origin,
+            )
+            return
+        if path == "/voices":
+            refresh = "refresh=1" in self.path or "refresh=true" in self.path
+            started = time.time()
+            voices, fresh = VOICE_CACHE.get(refresh=refresh)
+            payload: Dict[str, Any] = {
+                "ok": True,
+                "count": len(voices),
+                "source": "live" if fresh else "fallback",
+                "elapsed_ms": int((time.time() - started) * 1000),
+                "voices": voices,
+            }
+            if not fresh:
+                payload["warning"] = "未能从微软服务获取最新音色列表，已返回内置常用音色"
+            self._send_json(200, payload, origin)
+            return
+        if path == "/":
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "service": "shengyi-tts-bridge",
+                    "version": VERSION,
+                    "endpoints": ["GET /health", "GET /voices", "POST /synthesize"],
+                },
+                origin,
+            )
+            return
+        self._error(404, "NOT_FOUND", "接口不存在", origin)
+
+    def do_POST(self) -> None:  # noqa: N802
+        origin = self._origin_ok() if self._origin_allowed(self._origin()) else None
+        if not self._base_headers():
+            return
+        path = self.path.split("?", 1)[0]
+        if path != "/synthesize":
+            self._error(404, "NOT_FOUND", "接口不存在", origin)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = -1
+        if length <= 0:
+            self._error(400, "EMPTY_BODY", "请求体不能为空", origin)
+            return
+        if length > MAX_BODY_BYTES:
+            self._error(413, "BODY_TOO_LARGE", "请求体过大", origin)
+            return
+        try:
+            raw = self.rfile.read(length)
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("JSON 必须是对象")
+        except Exception:
+            self._error(400, "INVALID_JSON", "请求体不是合法的 JSON", origin)
+            return
+
+        text = ""
+        try:
+            text = sanitize_text(payload.get("text"))
+            voice = str(payload.get("voice") or "").strip()
+            if not VOICE_RE.match(voice):
+                raise ValueError("音色名称格式不正确")
+            rate = normalize_rate(payload.get("rate"))
+            pitch = normalize_pitch(payload.get("pitch"))
+        except ValueError as exc:
+            self._error(400, "INVALID_PARAM", str(exc), origin)
+            return
+
+        key = cache_key(text, voice, rate, pitch)
+        cached = TTS_CACHE.get(key)
+        if cached is not None:
+            self._send_audio(cached, origin, "HIT")
+            return
+
+        started = time.time()
+        try:
+            audio = synthesize(text, voice, rate, pitch)
+            if not audio:
+                raise edge_tts.exceptions.NoAudioReceived("No audio was received.") if hasattr(edge_tts, "exceptions") else RuntimeError("No audio was received")
+        except Exception as exc:
+            if VERBOSE:
+                traceback.print_exc()
+            code, message = friendly_tts_error(exc)
+            status = 504 if code == "TTS_TIMEOUT" else 502
+            if code == "TTS_TIMEOUT":
+                message = "语音合成超时，请检查网络后重试"
+            self._error(status, code, message, origin)
+            return
+
+        TTS_CACHE.put(key, audio)
+        if VERBOSE:
+            sys.stderr.write(
+                "[synth] {} chars voice={} rate={} -> {} bytes in {:.0f} ms\n".format(
+                    len(text), voice, rate, len(audio), (time.time() - started) * 1000
+                )
+            )
+        self._send_audio(audio, origin, "MISS")
+
+    def _send_audio(self, audio: bytes, origin: Optional[str], cache_state: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Length", str(len(audio)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Cache", cache_state)
+        self._cors_headers(origin)
+        self.end_headers()
+        try:
+            self.wfile.write(audio)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+class BridgeServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+# ---------------------------------------------------------------------------
+# 启动
+# ---------------------------------------------------------------------------
+def print_banner(host: str, port: int) -> None:
+    print("")
+    print("  声译 · Edge TTS 语音桥 v{}".format(VERSION))
+    print("  ------------------------------------------------")
+    print("  地址    http://{}:{}".format(host, port))
+    print("  依赖    edge-tts {}".format(_EDGE_TTS_VERSION))
+    print("  范围    仅监听本机，供「声译」Chrome 扩展调用")
+    print("  停止    按 Ctrl+C")
+    print("  保持此窗口开启，回到 Chrome 侧边栏即可开始朗读。")
+    print("", flush=True)
+
+
+def main(argv: Optional[list] = None) -> int:
+    global VERBOSE, PORT
+    parser = argparse.ArgumentParser(description="声译 Edge TTS 本地语音桥")
+    parser.add_argument("--host", default=DEFAULT_HOST, help="监听地址（默认 127.0.0.1，不建议修改）")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("SHENGYI_TTS_PORT", DEFAULT_PORT)), help="监听端口（默认 8765）")
+    parser.add_argument("--verbose", action="store_true", help="输出每次合成与请求日志")
+    parser.add_argument("--version", action="store_true", help="打印版本后退出")
+    args = parser.parse_args(argv)
+
+    if args.version:
+        print("shengyi-tts-bridge {} (edge-tts {})".format(VERSION, _EDGE_TTS_VERSION))
+        return 0
+
+    VERBOSE = bool(args.verbose)
+    PORT = args.port
+    if args.host not in ("127.0.0.1", "localhost"):
+        sys.stderr.write("[声译] 为安全起见，只允许监听 127.0.0.1 或 localhost。\n")
+        return 2
+
+    try:
+        server = BridgeServer((args.host, PORT), BridgeHandler)
+    except OSError as exc:
+        if getattr(exc, "errno", None) in (48, 98, 10048):
+            sys.stderr.write(
+                "\n[声译] 端口 {} 已被占用：可能语音桥已经在运行。\n"
+                "  可在终端执行  curl http://127.0.0.1:{}/health  检查；\n"
+                "  或换端口启动：python3 bridge/server.py --port 8766（并在扩展设置里同步修改地址）。\n\n".format(PORT, PORT)
+            )
+            return 1
+        raise
+
+    print_banner(args.host, PORT)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[声译] 语音桥已停止。")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

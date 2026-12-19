@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>慢一点读，才能听见文字里的声音｜声译周刊</title>
+  <meta name="description" content="我们每天划过成千上万行字，却很少真正听完一段话。也许，把阅读交给耳朵，是重新找回注意力的开始。">
+  <meta property="og:title" content="慢一点读，才能听见文字里的声音">
+  <meta property="og:site_name" content="声译周刊">
+  <meta property="og:type" content="article">
+  <style>
+    :root {
+      --ink: #20272b;
+      --ink-soft: #4f5a60;
+      --ink-faint: #7d888d;
+      --paper: #f5f0e7;
+      --paper-deep: #ece4d6;
+      --rule: #d9cfbe;
+      --accent: #b84a32;
+      --night: #07131f;
+      --cyan: #00d4ff;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(60% 40% at 85% 0%, rgba(184, 74, 50, 0.07), transparent 60%),
+        var(--paper);
+      color: var(--ink);
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      font-size: 17px;
+      line-height: 1.9;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .demo-bar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 10px 18px;
+      background: rgba(7, 19, 31, 0.96);
+      color: #d9edf7;
+      font-size: 13px;
+      line-height: 1.5;
+      text-align: center;
+      border-bottom: 1px solid rgba(0, 212, 255, 0.25);
+    }
+    .demo-bar strong { color: #7be9ff; font-weight: 600; white-space: nowrap; }
+    .demo-dot {
+      width: 7px; height: 7px; flex: none; border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 0 3px rgba(0, 212, 255, 0.16), 0 0 12px rgba(0, 212, 255, 0.7);
+    }
+    .masthead {
+      border-bottom: 1px solid var(--rule);
+      background: rgba(245, 240, 231, 0.86);
+      backdrop-filter: blur(10px);
+      position: sticky;
+      top: 41px;
+      z-index: 10;
+    }
+    .masthead-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .logo {
+      font-family: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-decoration: none;
+    }
+    .logo span { color: var(--accent); font-size: 12px; letter-spacing: 0.14em; margin-left: 8px; font-family: Georgia, serif; font-weight: 400; }
+    .top-nav { display: flex; gap: 24px; font-size: 13.5px; color: var(--ink-soft); }
+    .top-nav a { text-decoration: none; }
+    .top-nav a:hover { color: var(--accent); }
+    .page-grid {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 46px 24px 90px;
+      display: grid;
+      grid-template-columns: minmax(0, 720px) 264px;
+      gap: 64px;
+      align-items: start;
+    }
+    .post-header { margin-bottom: 34px; }
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+    }
+    .kicker::before { content: ""; width: 22px; height: 1px; background: var(--accent); }
+    h1 {
+      margin: 16px 0 16px;
+      font-family: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+      font-size: clamp(32px, 5vw, 47px);
+      line-height: 1.28;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: #1a2024;
+    }
+    .dek {
+      margin: 0 0 22px;
+      color: var(--ink-soft);
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 19px;
+      line-height: 1.8;
+    }
+    .byline {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-top: 16px;
+      border-top: 1px solid var(--rule);
+      color: var(--ink-faint);
+      font-size: 13px;
+    }
+    .byline .author {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 30px; height: 30px; border-radius: 50%;
+      background: #1f2b31; color: #f5f0e7; font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
+    }
+    .byline strong { color: var(--ink); font-weight: 600; }
+    .post-body > p { margin: 0 0 22px; }
+    .post-body > p.lead { font-size: 18.5px; color: #2c363b; }
+    .post-body > p.lead::first-letter {
+      float: left;
+      margin: 9px 10px 0 0;
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 64px;
+      line-height: 0.82;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .post-body h2 {
+      margin: 42px 0 16px;
+      font-family: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+      font-size: 27px;
+      line-height: 1.45;
+      font-weight: 700;
+      color: #1a2024;
+      letter-spacing: 0.01em;
+    }
+    .post-body blockquote {
+      margin: 28px 0;
+      padding: 8px 0 8px 22px;
+      border-left: 3px solid var(--accent);
+      font-family: "Songti SC", "STSong", Georgia, serif;
+      font-size: 22px;
+      line-height: 1.7;
+      color: #36302b;
+    }
+    .post-body ul { margin: 0 0 24px; padding-left: 22px; }
+    .post-body li { margin-bottom: 10px; color: #2e393e; }
+    .post-body li::marker { color: var(--accent); }
+    .post-body strong { color: #162024; font-weight: 600; }
+    .post-body .pull {
+      margin: 32px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--rule);
+      border-radius: 12px;
+      background: rgba(236, 228, 214, 0.55);
+      font-size: 15.5px;
+      color: var(--ink-soft);
+    }
+    .post-body .pull b { color: var(--ink); }
+    .post-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--rule); }
+    .post-tags span { padding: 4px 12px; border: 1px solid var(--rule); border-radius: 999px; color: var(--ink-soft); font-size: 12.5px; background: rgba(255, 255, 255, 0.35); }
+    .sidebar { position: sticky; top: 118px; display: flex; flex-direction: column; gap: 24px; }
+    .side-card { padding: 20px; border: 1px solid var(--rule); border-radius: 14px; background: rgba(250, 246, 239, 0.72); }
+    .side-card h2 { margin: 0 0 12px; font-size: 12px; letter-spacing: 0.16em; color: var(--ink-faint); font-weight: 700; }
+    .side-card ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+    .side-card li { font-size: 14px; line-height: 1.65; color: var(--ink-soft); }
+    .side-card li a { text-decoration: none; }
+    .side-card li a:hover { color: var(--accent); }
+    .side-card p { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--ink-soft); }
+    .side-card .tips { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+    .side-card .tips li { position: relative; padding-left: 16px; }
+    .side-card .tips li::before { content: ""; position: absolute; left: 0; top: 0.68em; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: 0.8; }
+    .site-footer { border-top: 1px solid var(--rule); padding: 24px; text-align: center; color: var(--ink-faint); font-size: 12.5px; }
+    @media (max-width: 980px) {
+      .page-grid { grid-template-columns: 1fr; gap: 42px; }
+      .sidebar { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      body { font-size: 16.5px; }
+      .top-nav { display: none; }
+      .masthead { top: 58px; }
+      .demo-bar { align-items: flex-start; font-size: 12px; padding: 9px 14px; text-align: left; }
+      .demo-dot { margin-top: 6px; }
+      .page-grid { padding: 30px 18px 60px; }
+      .post-body h2 { font-size: 23px; }
+      .post-body blockquote { font-size: 19px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-bar" role="note">
+    <span class="demo-dot" aria-hidden="true"></span>
+    <span><strong>示例文章</strong> · 点击浏览器右上角的「声译」图标：侧边栏会自动提取本文并开始朗读。选中任意一句再点图标，则直接朗读那一句。</span>
+  </div>
+
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="logo" href="#top">声译周刊<span>SHENGYI WEEKLY</span></a>
+      <nav class="top-nav" aria-label="站内导航">
+        <a href="#top">首页</a>
+        <a href="#top">阅读方法</a>
+        <a href="#top">声音专栏</a>
+        <a href="#top">关于</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page-grid" id="top">
+    <article class="post">
+      <header class="post-header">
+        <span class="kicker">阅读方法 · READING</span>
+        <h1>慢一点读，才能听见文字里的声音</h1>
+        <p class="dek">我们每天划过成千上万行字，却很少真正听完一段话。也许，把阅读交给耳朵，是重新找回注意力的开始。</p>
+        <div class="byline">
+          <span class="author" aria-hidden="true">声</span>
+          <span><strong>声译编辑部</strong></span>
+          <span>2026 年 12 月 19 日</span>
+          <span>·</span>
+          <span>约 6 分钟读完</span>
+        </div>
+      </header>
+
+      <div class="post-body">
+        <p class="lead">信息像潮水一样涌来。大多数时候，我们并不是在读一篇文章，而是在扫过一行又一行的字，急着知道结论，急着翻到下一段，急着去打开下一个标签页。</p>
+
+        <p>可真正留在心里的，往往不是那些被匆匆扫过的句子，而是某一段让你停下来、重新读了一遍的话。它可能只有十几个字，却在那一刻刚好说中了你最近的状态。</p>
+
+        <h2>我们读得太快，却记得太少</h2>
+
+        <p>有位做编辑的朋友说，她判断一篇文章值不值得读，不看书签数，也不看收藏量，只看自己有没有在某一句话上停留超过五秒。停留，意味着大脑正在把别人的词句，翻译成自己的经验。</p>
+
+        <p>屏幕阅读天然鼓励加速：向上滑动比翻页省力，标题比段落显眼，评论比正文热闹。于是我们越来越擅长判断「要不要读」，却越来越少真正「读完」。</p>
+
+        <blockquote>朗读，是把眼睛的匆忙，换成耳朵的耐心。</blockquote>
+
+        <h2>让耳朵替你读完</h2>
+
+        <p>当文字被读出声，节奏就慢了下来。你会听见句子的呼吸，也会更容易发现作者藏在转折里的意思。那些眼睛一扫而过的「然而」「其实」「可惜」，在声音里会变成一个个清楚的停顿。</p>
+
+        <p>更重要的是，耳朵不占用双手和视线。你可以在通勤路上听完一篇长文，在整理房间时听完一份报告，也可以在睡前闭着眼睛，让一段陌生的语言慢慢变得熟悉。</p>
+
+        <p>声译用自然的语音把网页变成有声稿：中文可以用晓晓的温暖，也可以用云希的清朗；英文可以交给 Aria 的清晰，或者 Andrew 的沉稳。遇到读不顺的地方，换一个音色，或者把语速调慢一点，直到它听起来像是一个人在对你说话，而不是一台机器在念字。</p>
+
+        <h2>听，是一种更慢的阅读</h2>
+
+        <p>刚开始用耳朵读东西时，你可能会不习惯。眼睛总想抢在声音前面往后看，手指也总想去拖动进度条。这很正常，我们被训练得太久了。</p>
+
+        <p>可以试试下面三个小动作，让自己更快进入状态：</p>
+
+        <ul>
+          <li>把手机调成静音，或者干脆放到另一个房间，让注意力只留在声音上。</li>
+          <li>遇到长句，允许自己停一下，倒回去再听一遍，不必追赶进度。</li>
+          <li>听完一段之后，再回头看一眼原文，标出刚才没听清、却很重要的词。</li>
+        </ul>
+
+        <div class="pull"><b>一个提醒：</b>听不懂长句，很多时候不是词汇量不够，而是句子太长、一口气读不完。把它拆成两段，意思常常就自己浮出来了。</div>
+
+        <h2>听不懂的地方，就翻译</h2>
+
+        <p>如果文章是英文，不必因为几个生词就关掉页面。点一下「一键翻译」，先对照着听完，再切到译文朗读；遇到不认识的表达，回到原文看一眼，它所在的句子往往已经帮你解释了意思。</p>
+
+        <p>翻译不是把原文替换掉，而是搭一座桥。桥的另一头，仍然应该是原文本身。所以声译把对照、仅译文、仅原文三种看法都留给你：先看见差别，再选择停在某一岸。</p>
+
+        <p>阅读从来不是比赛。慢一点，把一段话真正听完，你听见的会更多。</p>
+      </div>
+
+      <div class="post-tags" aria-label="文章标签">
+        <span># 慢阅读</span>
+        <span># 注意力</span>
+        <span># 有声阅读</span>
+        <span># 中英对照</span>
+      </div>
+    </article>
+
+    <aside class="sidebar" aria-label="侧栏">
+      <section class="side-card">
+        <h2>相关阅读</h2>
+        <ol>
+          <li><a href="#top">把一篇文章听完，需要多少分钟？</a></li>
+          <li><a href="#top">通勤路上的耳朵：五个适合听的栏目</a></li>
+          <li><a href="#top">为什么我们读得懂，却复述不出来</a></li>
+        </ol>
+      </section>
+
+      <section class="side-card">
+        <h2>用声译读这篇</h2>
+        <ul class="tips">
+          <li>点工具栏的声译图标：有选中文字先读选中，没有就自动提取本文正文并开始朗读。</li>
+          <li>在播放器里挑一个音色，点「试听」，再开始播放。</li>
+          <li>点「一键翻译」，把这篇中文文章翻成英文，再切到「读译文」。</li>
+        </ul>
+      </section>
+
+      <section class="side-card">
+        <h2>关于示例文章</h2>
+        <p>这是「声译」扩展自带的演示页面。页面里保留了导航、侧栏、标签与页脚，用来验证正文提取只会留下真正的文章内容。</p>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="site-footer">声译周刊 · 示例文章，仅用于演示「声译」Chrome 扩展的正文提取、朗读与翻译。</footer>
+</body>
+</html>
