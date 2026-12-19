@@ -375,7 +375,12 @@ await test('OpenAI 兼容：请求可以在进行中被 AbortSignal 取消', asy
     const controller = new AbortController();
     const pending = translateUnits(['Hello'], { target: 'zh-CN', settings, signal: controller.signal, cache: null });
     setTimeout(() => controller.abort(), 80);
-    await assert.rejects(() => pending, (error) => error && error.name === 'AbortError');
+    let watchdog;
+    try {
+      await assert.rejects(() => Promise.race([pending, new Promise((_, reject) => { watchdog = setTimeout(() => reject(new Error('取消未及时完成')), 2000); })]), (error) => error && error.name === 'AbortError');
+    } finally {
+      clearTimeout(watchdog);
+    }
   } finally {
     await closeMockServer(server);
   }
