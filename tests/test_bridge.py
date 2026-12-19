@@ -8,6 +8,7 @@ import json
 import pathlib
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -78,6 +79,97 @@ class BridgeUnitTests(unittest.TestCase):
         self.assertEqual(bridge.friendly_tts_error(TimeoutError())[0], "TTS_TIMEOUT")
         self.assertEqual(bridge.friendly_tts_error(RuntimeError("No audio was received"))[0], "TTS_NO_AUDIO")
         self.assertEqual(bridge.friendly_tts_error(OSError("Cannot connect to host"))[0], "TTS_NETWORK")
+
+
+class BridgeCoalescingTests(unittest.TestCase):
+    """并发合并与并发上限：避免同一段被重复合成、避免并发过高被微软限流。"""
+
+    def setUp(self):
+        self.original_synthesize = bridge.synthesize
+        self.original_cache = bridge.TTS_CACHE
+        bridge.TTS_CACHE = bridge.TTSCache()
+
+    def tearDown(self):
+        bridge.synthesize = self.original_synthesize
+        bridge.TTS_CACHE = self.original_cache
+
+    def test_concurrent_same_key_synthesizes_once(self):
+        calls = []
+        lock = threading.Lock()
+
+        def slow_synthesize(text, voice, rate, pitch):
+            with lock:
+                calls.append(text)
+            time.sleep(0.35)
+            return b"ID3" + text.encode("utf-8")
+
+        bridge.synthesize = slow_synthesize
+        key = bridge.cache_key("同一段文字", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+        results = []
+        errors = []
+
+        def worker():
+            try:
+                results.append(bridge.synthesize_coalesced(key, "同一段文字", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz"))
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(5)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(calls), 1, "同一段文字只应真正合成一次")
+        self.assertEqual(len(results), 5)
+        for audio, _hit in results:
+            self.assertEqual(audio, b"ID3" + "同一段文字".encode("utf-8"))
+
+    def test_concurrency_is_capped(self):
+        state = {"current": 0, "peak": 0}
+        lock = threading.Lock()
+
+        def slow_synthesize(text, voice, rate, pitch):
+            with lock:
+                state["current"] += 1
+                state["peak"] = max(state["peak"], state["current"])
+            time.sleep(0.25)
+            with lock:
+                state["current"] -= 1
+            return b"ID3"
+
+        bridge.synthesize = slow_synthesize
+        errors = []
+
+        def worker(index):
+            text = "片段 {}".format(index)
+            key = bridge.cache_key(text, "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+            try:
+                bridge.synthesize_coalesced(key, text, "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(errors, [])
+        self.assertLessEqual(state["peak"], bridge.MAX_CONCURRENT_SYNTH)
+        self.assertGreater(state["peak"], 1, "应当允许一定程度的并发")
+
+    def test_failure_is_propagated_to_waiters(self):
+        def failing(*_args):
+            raise OSError("Cannot connect to host")
+
+        bridge.synthesize = failing
+        key = bridge.cache_key("失败片段", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+        with self.assertRaises(OSError):
+            bridge.synthesize_coalesced(key, "失败片段", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+        # 失败后句柄必须清理干净，后续请求可以重新尝试
+        self.assertNotIn(key, bridge._INFLIGHT)
 
 
 class BridgeHttpTests(unittest.TestCase):
@@ -157,6 +249,20 @@ class BridgeHttpTests(unittest.TestCase):
         self.assertEqual(status, 403)
         status, _headers, _body = self.request("/synthesize", "OPTIONS", headers={"Origin": "https://evil.example"})
         self.assertEqual(status, 403)
+
+    def test_extension_allowlist_when_configured(self):
+        original = bridge.ALLOWED_EXTENSIONS
+        allowed = "abcdefghijklmnopabcdefghijklmnop"
+        bridge.ALLOWED_EXTENSIONS = {allowed}
+        try:
+            status, headers, _body = self.request("/health", headers={"Origin": "chrome-extension://" + allowed})
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get("Access-Control-Allow-Origin"), "chrome-extension://" + allowed)
+            status, _headers, body = self.request("/health", headers={"Origin": "chrome-extension://zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"})
+            self.assertEqual(status, 403)
+            self.assertEqual(json.loads(body)["error"], "FORBIDDEN_ORIGIN")
+        finally:
+            bridge.ALLOWED_EXTENSIONS = original
 
     def test_invalid_requests(self):
         status, _headers, body = self.request("/synthesize", "POST", b"{not json")

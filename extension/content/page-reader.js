@@ -705,14 +705,18 @@
       els.prefetch.hidden = true;
       return;
     }
+    const skipped = Array.isArray(job.skippedKeys) ? job.skippedKeys.length : 0;
+    const skippedNote = skipped ? `；有 ${skipped} 段无法合成已跳过` : '';
     if (job.status === 'running') {
       els.prefetch.hidden = false;
       els.prefetch.textContent = `预存 ${Math.min(job.total, job.done || 0)}/${job.total}`;
-      els.prefetch.title = '后台正在分段预朗诵整篇，之后播放无需等待合成';
+      els.prefetch.title = `后台正在分段预朗诵整篇，之后播放无需等待合成${skippedNote}`;
     } else if (job.status === 'done') {
       els.prefetch.hidden = false;
-      els.prefetch.textContent = '已预存';
-      els.prefetch.title = '整篇语音已缓存到本机';
+      els.prefetch.textContent = skipped ? `已预存 · 跳过 ${skipped}` : '已预存';
+      els.prefetch.title = skipped
+        ? `其余语音已缓存到本机${skippedNote}`
+        : '整篇语音已缓存到本机';
     } else if (job.status === 'waiting') {
       els.prefetch.hidden = false;
       els.prefetch.textContent = `重试中 ${Number(job.retryRound) || 1}/5`;

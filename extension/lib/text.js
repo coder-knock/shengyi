@@ -7,7 +7,17 @@ const TERMINATORS = new Set(['。', '！', '？', '!', '?']);
 const CLOSERS = new Set(['”', '’', '"', "'", '）', ')', '】', ']', '》', '」', '』', '〉']);
 const SOFT_BREAKS = new Set(['，', ',', '、', '；', ';', '：', ':', '—', '–', '·']);
 const ABBREV_RE = /(?:^|[\s(“"'（])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|no|fig|vol|approx|dept|inc|ltd|co|u\.s|u\.k|a\.m|p\.m)\.$/i;
+const INITIAL_RE = /(?:^|[\s(“"'（])[A-Z]$/;
 const ALLOWED_TYPES = new Set(['h1', 'h2', 'h3', 'p', 'li', 'quote', 'code']);
+/** 判断缩写 / 首字母时只需要看句点前的几十个字符，避免长段落里每遇句点都拼接整段缓冲。 */
+const TAIL_WINDOW = 32;
+const TAIL_SENTINEL = '\u0000';
+
+/** 取缓冲末尾的一小段文本；被截断时加一个既不是单词字符也不是边界字符的哨兵，避免误判。 */
+function tailText(buffer) {
+  if (buffer.length <= TAIL_WINDOW) return buffer.join('');
+  return TAIL_SENTINEL + buffer.slice(buffer.length - TAIL_WINDOW).join('');
+}
 
 /** 粗略判断文本主语言：中文按汉字占比，其余按英文处理。 */
 export function detectLang(text) {
@@ -77,9 +87,8 @@ export function splitSentences(input) {
       const prev = chars[i - 1] || '';
       const next = chars[i + 1] || '';
       if (/\d/.test(prev) && /\d/.test(next)) continue; // 3.14
-      const soFar = buffer.join('');
-      if (ABBREV_RE.test(soFar)) continue; // Mr. / e.g. / etc.
-      if (/(?:^|[\s(“"'（])[A-Z]$/.test(buffer.slice(0, -1).join(''))) continue; // J. K. Rowling
+      if (ABBREV_RE.test(tailText(buffer))) continue; // Mr. / e.g. / etc.
+      if (INITIAL_RE.test(tailText(buffer.slice(0, -1)))) continue; // J. K. Rowling
       let j = i + 1;
       while (j < chars.length && chars[j] === ' ') j += 1;
       const nextNonSpace = chars[j] || '';

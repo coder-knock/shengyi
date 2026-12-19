@@ -1,4 +1,4 @@
-# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.0
+# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.1
 
 > 扩展内品牌名：**拿客声译（KNOCK · READ & TRANSLATE）**；本文档与代码路径沿用项目名「声译 / shengyi」。
 
@@ -143,7 +143,8 @@ python3 -m pip install -r bridge/requirements.txt
   - 单段失败自动退避重试最多 3 次（700ms → 1800ms）；整批仍失败时进入 `waiting` 状态，按 3s → 8s → 18s → 35s → 55s 共 5 轮自动恢复；期间任意一批成功即清零计数继续；成功片段不丢失；
   - `waiting` 状态在侧边栏显示「预存暂时中断：…；正在自动重试（第 n 次），已缓存 x / y」，按钮变为「立即重试」，进度保留（不再直接显示「预存中断」）；原文朗读条显示「重试中 n/5」；
   - Service Worker 运行期每 20 秒调用扩展 API 保活并创建 `alarms` 心跳（`vb-prefetch-keepalive` / `vb-prefetch-retry`）；SW 被回收后由 alarms / 消息唤醒续跑；等待重试时记录新的 `bridgeUrl` 便于修复后立即恢复；
-  - 本地语音桥 `synthesize()` 对网络抖动 / 偶发无音频自动重试一次（约 450ms 间隔），明显参数错误不重试；单次超时 22s，客户端 28s。
+  - **毒丸片段隔离**：只要同一批里有片段合成成功，就说明服务本身可用——此时反复失败（连续 3 批）或返回不可重试错误（400/401/403/404/413/422）的片段只会被单独跳过并记录原因，其余片段继续合成，不再因为一个坏片段把整篇拖成「预存中断」；只有语音桥离线 / 网络异常 / 限流这类**系统性**故障才进入 `waiting` 退避；
+  - 本地语音桥 `synthesize()` 对网络抖动 / 偶发无音频自动重试一次（约 450ms 间隔），明显参数错误不重试；单次超时 22s，客户端 28s；同一段文本的并发请求只真正合成一次（预朗诵与播放撞车时不重复打接口），同时合成上限 4 路，避免并发过高被微软限流。
 - **分段与可停止**：进度按批次更新（如 `4 / 8 段`），侧边栏可点「停止预朗诵」，朗读条显示「预存 x/y」/「重试中 n/5」；停止后保留已缓存内容，按钮变为「继续预朗诵」。
 - **缓存键与写入**：`音色 | Edge 语速 | 文本长度 | 文本双哈希`；正常播放、音乐预取、后台预朗诵、Notion 附语音都会写入 `shengyi-audio-v1` IndexedDB（上限 500 条 / 60 MB，最久未用淘汰；设置 → 通用可查看条数 / 体积、一键清空）。Offscreen、侧边栏与 Service Worker 共用同一份 IndexedDB。
 - **读取顺序**：内存 LRU（侧边栏 12 段 / Offscreen 10 段）→ IndexedDB → 本地语音桥；命中 IndexedDB 时不访问语音桥，断网或关闭 Python 终端后仍可播放已缓存内容。
@@ -254,7 +255,7 @@ python3 -m pip install -r bridge/requirements.txt
 - **不常驻内容脚本**：`content/extractor.js` 与 `content/page-reader.js` 只在点击工具栏 / 右键「在原文中朗读并标注」时注入；提取脚本只读，标注层只添加一个 Shadow DOM 朗读条并通过 CSS Custom Highlight API 着色，不修改网页正文 DOM。
 - **本地存储**：`chrome.storage.local` 保存设置（API Key、Notion Token 只在本机，不同步）、翻译缓存、音色目录；IndexedDB `shengyi-audio-v1` 保存朗读音频（最多 500 条 / 60 MB）；`chrome.storage.session` 暂存一次性动作、后台预朗诵任务与原文朗读会话（便于 Service Worker / Offscreen 恢复）；`chrome.storage.local` 的 `vb_english_history` 保存英语学习历史（最近 600 个词 / 短语）。没有统计 SDK，不后台采集。
 - **数据去向**：朗读文本只发给本机语音桥并转发至微软 Edge 朗读服务；翻译文本只发给所选翻译引擎；摘抄文本、备注、来源链接与（勾选时的）音频只发往 `api.notion.com`。不勾选附语音时不会上传音频。
-- **语音桥**：只监听 `127.0.0.1`，校验 Host 为回环地址、Origin 仅允许 `chrome-extension://`，拒绝所有网页来源；限制请求体与参数格式；无文件读写或任意 URL 代理。未设配对码，对本机其它程序不设防。
+- **语音桥**：只监听 `127.0.0.1`，校验 Host 为回环地址、Origin 仅允许 `chrome-extension://`，拒绝所有网页来源；限制请求体（32 KB）与参数格式；无文件读写或任意 URL 代理。同时合成上限 4 路、同一段文本并发合并为一次合成，单连接读取超时 20 秒。未设配对码，对本机其它程序不设防；如需只允许自己的扩展，可启动前设置环境变量 `SHENGYI_ALLOWED_EXTENSIONS=<扩展ID>`（多个用逗号分隔），未设置时保持「任意扩展可调用」的兼容行为。
 - **内容安全**：网页文本、译文、Notion 返回内容都经 `textContent` 写入；链接仅使用已知的 Notion 返回 URL / 当前页面 URL；扩展页 CSP 仅允许本地脚本。
 
 ## 8. 目录结构
@@ -262,7 +263,7 @@ python3 -m pip install -r bridge/requirements.txt
 ```text
 shengyi/
 ├── extension/                      # ← 在 chrome://extensions 里加载这一层
-│   ├── manifest.json               # Manifest V3，v1.2.0（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
+│   ├── manifest.json               # Manifest V3，v1.2.1（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
 │   ├── background/
 │   │   ├── service-worker.js       # 工具栏 / 右键菜单 / 消息总线 / alarms 唤醒 / 生命周期清理
 │   │   ├── prefetch.js             # 后台分段预朗诵（批次、单段重试、waiting 自动恢复、保活）
@@ -285,9 +286,9 @@ shengyi/
 │   ├── welcome/                    # 首次安装指南页与示例文章
 │   ├── styles/theme.css
 │   └── icons/                      # 16 / 48 / 128 PNG
-├── bridge/                         # Edge TTS 本地语音桥（仅标准库 + edge-tts，带一次自动重试）
-├── scripts/                        # start-bridge.command / start-bridge.sh
-├── tests/                          # run-tests.mjs（44 项）/ test_bridge.py（13 项）/ fixtures
+├── bridge/                         # Edge TTS 本地语音桥（仅标准库 + edge-tts：自动重试、并发合并、并发上限）
+├── scripts/                        # start-bridge.command / start-bridge.sh / build-preview.py / package.sh
+├── tests/                          # run-tests.mjs（48 项）/ test_bridge.py（17 项）/ fixtures
 ├── preview/                        # 本地视觉验收 Mock（模拟预朗诵 / AI / Notion，不随扩展发布）
 ├── docs/
 │   ├── ARCHITECTURE.md             # 架构文档（运行上下文 / 消息协议 / 存储 / 重试状态机 / 英语词卡）
@@ -304,14 +305,19 @@ shengyi/
 本扩展不需要构建，改完文件后在 `chrome://extensions` 点刷新即可。
 
 ```bash
-# 逻辑、逐句分块、翻译适配器、语音缓存键、分语言语速、预朗诵重试、英语学习、Notion API：44 项
+npm run test:all          # 全部测试：48 项逻辑 + 2 项品牌 + 17 项语音桥
+npm run test              # 仅扩展逻辑与品牌测试
+npm run test:bridge       # 仅语音桥测试
+
+npm run preview           # 重新生成 preview/panel-preview.html 并启动 8090 静态服务
+npm run package           # 打包 dist/shengyi-extension-<版本>.zip 与 shengyi-complete-<版本>.zip
+npm run bridge            # 启动本地语音桥（等价于 python3 bridge/server.py）
+
+# 也可以直接运行（无需 npm）
 node tests/run-tests.mjs
-
-# 语音桥参数校验、缓存、CORS / Origin、错误映射：13 项
 python3 tests/test_bridge.py
-
-# 本地预览（Mock 数据，不启动扩展；用于改 CSS / 交互）
-python3 -m http.server 8090
+python3 scripts/build-preview.py
+bash scripts/package.sh
 # 打开 http://127.0.0.1:8090/preview/panel-preview.html
 # 混排示例：.../panel-preview.html?scenario=mixed
 ```
@@ -329,7 +335,7 @@ python3 -m http.server 8090
   - 英语词卡（预览 Mock，真实 AI / Notion 请求结构）：带入英文段落（289 字，非中文）→ AI 返回 2 个短语 + 3 个单词共 5 张卡（新词 5）；第二次分析基于历史变为「复习 5」；未配置词卡库时提示并自动打开「设置 → Notion」；新建「声译词卡」库后保存 5 张卡成功，请求属性含 15 个字段（词卡 / 类型 / 释义 / 音标 / 词性 / 例句 / AI 解析 / 级别 / 状态 / 来源 / 来源链接 / 首次遇到 / 最近出现 / 出现次数 / 复习检查），正文子块为 `quote, paragraph, bulleted_list_item, heading_3, to_do × 3`；历史更新为「学习中 5」。
   - 缓存管理回归：预览端到端生成 13 条语音与 13 条翻译缓存；语音缓存按音色筛选、搜索「耳朵」得到 2 条、勾选删除 1 条后列表与计数同步减为 12，并提示「已删除 1 条语音缓存」；翻译缓存切换到翻译页签后显示译文 / 原文 / 语言 / 引擎，删除 1 条后设置摘要同步更新；「清空本类全部」进入二次确认并在切页签时自动复位；关闭缓存弹窗后设置弹窗仍保持打开。
   - 既有回归：语音服务检查在线（Edge TTS 7.4.2）；真实播放中英文 Edge TTS、真实 MyMemory 翻译、Notion 模拟保存、设置 4 标签与摘抄弹窗均无控制台错误。
-- **预览 Mock 端到端**：后台分段预朗诵写入真实 IndexedDB；逐句切换、句级高亮、播放/暂停、刷新后「直接播放」与离线直读均通过；`node tests/run-tests.mjs` 44 项、`python3 tests/test_bridge.py` 13 项通过。
+- **预览 Mock 端到端**：后台分段预朗诵写入真实 IndexedDB；逐句切换、句级高亮、播放/暂停、刷新后「直接播放」与离线直读均通过；`node tests/run-tests.mjs` 48 项、`python3 tests/test_bridge.py` 17 项通过。
 - **正文提取**：四个 fixture 与示例文章在真实 Chrome DOM 中全部符合预期。
 - **语音桥**：真实 Edge TTS 单段耗时随网络波动（实测约 1–13 秒），后台预朗诵、预取与并发去重可显著降低等待。
 
@@ -345,7 +351,7 @@ python3 -m http.server 8090
 - Chrome 内置翻译需要 Chrome 138+ 且语言包可下载；其他源语言（非中 / 英）建议用 AI 大模型或免费在线。MyMemory 额度、速度与可用性不受控制。
 - AI 翻译质量取决于模型与提示词，数字、代码与专有名词请校对。
 - 英语词卡需要先在「设置 → 翻译模型」配置可用的 OpenAI 兼容接口；英语分析不保证 AI 每次返回的短语 / 生词都最适合你，请按需勾选。Notion 词卡库由扩展按约定属性创建；如果你改属性名，保存可能失败。真实 Notion 工作区写入未做自动化实测，请先用 1–2 张卡验证。本地学习历史仅保存在当前浏览器，换设备依赖 Notion 词卡库历史合并（每次最多读取 200 条）。
-- 后台预朗诵的自动重试在连续 5 轮等待（约 2 分钟）后仍失败会转为「预存中断」，此时需检查语音桥 / 网络后点「重试预朗诵」；浏览器关闭后未完成任务不会在下次打开时自动继续（已写入缓存的片段保留）。
+- 后台预朗诵的自动重试在连续 5 轮等待（约 2 分钟）后仍失败会转为「预存中断」，此时需检查语音桥 / 网络后点「重试预朗诵」；个别片段无法合成时会被单独跳过并提示原因（不会中断整篇）；浏览器关闭后未完成任务不会在下次打开时自动继续（已写入缓存的片段保留）。
 
 ## 11. 参考
 
@@ -356,4 +362,4 @@ python3 -m http.server 8090
 
 ---
 
-声译 v1.2.0 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
+声译 v1.2.1 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。

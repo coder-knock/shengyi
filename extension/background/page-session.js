@@ -89,9 +89,22 @@ function chooseRateForLang(lang, settings) {
   return clampRate(settings.rate);
 }
 
+/**
+ * 分块结果缓存：播放期间 Offscreen 每 0.2 秒上报一次状态，每次都要用到「当前片段 / 总数」，
+ * 而分块（含分句）在大文本上要几毫秒。这里按 session 对象 + 粒度 + 段落数组做记忆化，
+ * 避免同一份内容被反复重新分句。段落数组一旦被整体替换（重新提取 / 恢复会话），缓存自动失效。
+ */
+const chunkCache = new WeakMap();
+
 function buildChunksForSession(session) {
   if (!session) return [];
-  return buildReadingChunks(session.blocks, session.granularity, 220);
+  const cached = chunkCache.get(session);
+  if (cached && cached.granularity === session.granularity && cached.blocks === session.blocks) {
+    return cached.chunks;
+  }
+  const chunks = buildReadingChunks(session.blocks, session.granularity, 220);
+  chunkCache.set(session, { granularity: session.granularity, blocks: session.blocks, chunks });
+  return chunks;
 }
 
 function signatureForSession(session, chunks = null) {
@@ -753,6 +766,17 @@ export async function handleOffscreenState(playerState) {
 // ---------------------------------------------------------------------------
 // 标签页生命周期
 // ---------------------------------------------------------------------------
+/** 只比较「协议 + 域名 + 路径」：单页应用换 hash / 查询参数不算换页面，换路径才算。 */
+function samePath(a, b) {
+  try {
+    const left = new URL(String(a || ''));
+    const right = new URL(String(b || ''));
+    return left.origin === right.origin && left.pathname === right.pathname;
+  } catch (error) {
+    return String(a || '') === String(b || '');
+  }
+}
+
 export function initPageSessionHost() {
   if (chrome.tabs && chrome.tabs.onRemoved) {
     chrome.tabs.onRemoved.addListener((tabId) => {
@@ -769,6 +793,15 @@ export function initPageSessionHost() {
           if (session && session.tabId === tabId) stopPageSession({ teardown: false });
         }).catch(() => {});
         handlePrefetchStop({ tabId }).catch(() => {});
+        return;
+      }
+      if (changeInfo.url) {
+        // 单页应用路由切换不会触发 loading，但正文已经换掉：停止会话并收起原文标注层。
+        getSession().then((session) => {
+          if (session && session.tabId === tabId && !samePath(changeInfo.url, session.url)) {
+            stopPageSession({ teardown: true });
+          }
+        }).catch(() => {});
       }
     });
   }

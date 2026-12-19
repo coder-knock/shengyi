@@ -19,7 +19,10 @@ import {
   summarizeHistory, annotateCandidates, recordAnalysisInHistory, recordCardsSaved,
   buildEnglishPrompt, parseEnglishAnalysis, callEnglishAnalysis
 } from '../extension/lib/english.js';
-import { isRetryablePrefetchError, prefetchBackoffMs } from '../extension/background/prefetch.js';
+import {
+  isRetryablePrefetchError, isPermanentPrefetchError, isSystemicPrefetchError,
+  prefetchBackoffMs, planBatchOutcome
+} from '../extension/background/prefetch.js';
 
 async function closeMockServer(server) {
   await new Promise((resolve, reject) => {
@@ -62,6 +65,18 @@ await test('splitSentences：中英文句末标点与收尾引号', () => {
 await test('splitSentences：不拆小数、缩写、域名与首字母', () => {
   const result = splitSentences('Pi is 3.14 and e.g. this stays. Visit example.com for more. J. K. Rowling wrote it. Done.');
   assert.deepEqual(result, ['Pi is 3.14 and e.g. this stays.', 'Visit example.com for more.', 'J. K. Rowling wrote it.', 'Done.']);
+});
+
+await test('splitSentences：长段落里的缩写 / 首字母判断与短文本一致（尾部窗口优化）', () => {
+  // 缩写与首字母都出现在远超窗口长度的前缀之后，行为应与短文本完全一致
+  assert.deepEqual(splitSentences('x'.repeat(40) + ' mr. tail'), ['x'.repeat(40) + ' mr. tail']);
+  assert.deepEqual(splitSentences('x'.repeat(40) + ' J. tail'), ['x'.repeat(40) + ' J. tail']);
+  // 前缀刚好落在窗口边界上/下，结果不应改变
+  for (const pad of [28, 29, 30, 31, 32, 33, 40]) {
+    assert.deepEqual(splitSentences('x'.repeat(pad) + ' no. tail'), ['x'.repeat(pad) + ' no. tail']);
+  }
+  // 正常句末仍然要拆
+  assert.deepEqual(splitSentences('x'.repeat(40) + ' tail. Next one.'), ['x'.repeat(40) + ' tail.', 'Next one.']);
 });
 
 await test('splitLongSentence：超长中文按逗号切分且不丢字', () => {
@@ -760,6 +775,79 @@ await test('预朗诵重试策略：可重试错误与退避时间', () => {
   assert.equal(prefetchBackoffMs(1), 700);
   assert.equal(prefetchBackoffMs(2), 1800);
   assert.equal(prefetchBackoffMs(9), 1800);
+});
+
+await test('预朗诵错误分类：永久错误 / 系统性错误 / 片段级错误', () => {
+  assert.equal(isPermanentPrefetchError({ status: 400 }), true);
+  assert.equal(isPermanentPrefetchError({ status: 413 }), true);
+  assert.equal(isPermanentPrefetchError({ status: 500 }), false);
+  assert.equal(isSystemicPrefetchError({ code: 'BRIDGE_OFFLINE' }), true);
+  assert.equal(isSystemicPrefetchError({ code: 'TTS_TIMEOUT' }), true);
+  assert.equal(isSystemicPrefetchError({ code: 'TTS_NETWORK' }), true);
+  assert.equal(isSystemicPrefetchError({ status: 429 }), true);
+  assert.equal(isSystemicPrefetchError(new Error('Failed to fetch')), true);
+  // 片段自身的问题（参数错误、微软对这段文本没返回音频）不算系统性故障
+  assert.equal(isSystemicPrefetchError({ code: 'TTS_NO_AUDIO', status: 502 }), false);
+  assert.equal(isSystemicPrefetchError({ code: 'INVALID_PARAM', status: 400 }), false);
+});
+
+await test('预朗诵毒丸隔离：服务可用时只跳过坏片段，不中断整篇', () => {
+  const bad = { key: 'k-bad', text: '坏片段' };
+  const itemError = { code: 'TTS_NO_AUDIO', status: 502 };
+  const first = planBatchOutcome({ failures: [{ item: bad, error: itemError }], successCount: 1, failCounts: {} });
+  assert.equal(first.systemic, null);
+  assert.equal(first.skip.length, 0);
+  assert.equal(first.counts['k-bad'], 1);
+
+  const second = planBatchOutcome({ failures: [{ item: bad, error: itemError }], successCount: 1, failCounts: first.counts });
+  assert.equal(second.skip.length, 0);
+  assert.equal(second.counts['k-bad'], 2);
+
+  const third = planBatchOutcome({ failures: [{ item: bad, error: itemError }], successCount: 1, failCounts: second.counts });
+  assert.equal(third.systemic, null);
+  assert.deepEqual(third.skip.map((entry) => entry.item.key), ['k-bad']);
+
+  // 不可重试的参数错误立即跳过
+  const permanent = planBatchOutcome({
+    failures: [{ item: bad, error: { status: 400, code: 'INVALID_PARAM' } }],
+    successCount: 1
+  });
+  assert.equal(permanent.systemic, null);
+  assert.equal(permanent.skip.length, 1);
+
+  // 成功过的片段会清零失败计数（由调用方删除键，这里验证不会误跳过新片段）
+  const other = { key: 'k-other', text: '另一段' };
+  const fresh = planBatchOutcome({ failures: [{ item: other, error: itemError }], successCount: 1, failCounts: { 'k-bad': 5 } });
+  assert.equal(fresh.skip.length, 0);
+  assert.equal(fresh.counts['k-other'], 1);
+});
+
+await test('预朗诵毒丸隔离：语音桥离线等系统性故障仍然整批退避', () => {
+  const item = { key: 'k1', text: '片段' };
+  const offline = planBatchOutcome({
+    failures: [{ item, error: { code: 'BRIDGE_OFFLINE' } }],
+    successCount: 0
+  });
+  assert.equal(offline.systemic.code, 'BRIDGE_OFFLINE');
+  assert.equal(offline.skip.length, 0);
+
+  // 长时间没有任何片段成功时，片段级错误也按系统性故障处理，避免整篇被逐个跳过
+  const noRecentSuccess = planBatchOutcome({
+    failures: [{ item, error: { code: 'TTS_NO_AUDIO', status: 502 } }],
+    successCount: 0,
+    lastSuccessAt: Date.now() - 10 * 60 * 1000
+  });
+  assert.equal(noRecentSuccess.systemic.code, 'TTS_NO_AUDIO');
+  assert.equal(noRecentSuccess.skip.length, 0);
+
+  // 最近成功过 → 允许按片段处理（最后一段单独失败不会被当成服务挂了）
+  const recent = planBatchOutcome({
+    failures: [{ item, error: { code: 'TTS_NO_AUDIO', status: 502 } }],
+    successCount: 0,
+    lastSuccessAt: Date.now() - 5000
+  });
+  assert.equal(recent.systemic, null);
+  assert.equal(recent.counts.k1, 1);
 });
 
 console.log('\n[english.js]');

@@ -47,11 +47,28 @@ STARTED_AT = time.time()
 PORT = DEFAULT_PORT
 MAX_TEXT_CHARS = 2500
 MAX_BODY_BYTES = 32 * 1024
+# 同时向微软朗读服务发起的合成上限：预朗诵默认 2 并发，留出余量又避免被限流。
+MAX_CONCURRENT_SYNTH = 4
+# 单个连接读取请求体的最长等待时间，避免慢客户端长期占住工作线程。
+SOCKET_TIMEOUT_SECONDS = 20
 VOICE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,24}){2,4}$")
 RATE_RE = re.compile(r"^([+-]?)(\d{1,3})%$")
 PITCH_RE = re.compile(r"^([+-]?)(\d{1,3})Hz$")
 SPEECH_CONTENT_RE = re.compile(r"[A-Za-z0-9\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+# 可选的扩展 ID 白名单：设置 SHENGYI_ALLOWED_EXTENSIONS=id1,id2 后，只有这些扩展能调用本服务。
+ALLOWED_EXTENSIONS = {
+    value.strip().lower()
+    for value in (os.environ.get("SHENGYI_ALLOWED_EXTENSIONS") or "").split(",")
+    if value.strip()
+}
+
+_SYNTH_SEMAPHORE = threading.Semaphore(MAX_CONCURRENT_SYNTH)
+# 同一段文本（音色 / 语速 / 音调相同）的并发请求合并成一次合成，避免重复打微软接口。
+_INFLIGHT: "Dict[str, threading.Event]" = {}
+_INFLIGHT_LOCK = threading.Lock()
+_INFLIGHT_RESULTS: "Dict[str, Tuple[Optional[bytes], Optional[BaseException]]]" = {}
 
 # 仅作为音色列表接口暂时不可用时的兜底，不参与合成。
 FALLBACK_VOICES = [
@@ -237,6 +254,62 @@ def cache_key(text: str, voice: str, rate: str, pitch: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+class _InFlight:
+    """同 key 并发请求的合并句柄：首个请求负责合成，其余请求等待并复用结果。"""
+
+    __slots__ = ("event", "audio", "error")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.audio: Optional[bytes] = None
+        self.error: Optional[BaseException] = None
+
+
+def synthesize_coalesced(key: str, text: str, voice: str, rate: str, pitch: str) -> Tuple[bytes, bool]:
+    """合成音频，返回 (音频, 是否命中缓存)。
+
+    - 命中内存缓存直接返回；
+    - 同一 key 的并发请求只真正合成一次（预朗诵与播放同时要同一段时不会重复打接口）；
+    - 同时合成数量受 MAX_CONCURRENT_SYNTH 限制，避免并发过高被微软限流。
+    """
+    cached = TTS_CACHE.get(key)
+    if cached is not None:
+        return cached, True
+
+    with _INFLIGHT_LOCK:
+        entry = _INFLIGHT.get(key)
+        owner = entry is None
+        if owner:
+            entry = _InFlight()
+            _INFLIGHT[key] = entry
+
+    assert entry is not None
+    if not owner:
+        if not entry.event.wait(timeout=75):
+            raise RuntimeError("语音合成排队超时，请稍后重试")
+        if entry.error is not None:
+            raise entry.error
+        if entry.audio:
+            return entry.audio, True
+        raise RuntimeError("No audio was received.")
+
+    try:
+        with _SYNTH_SEMAPHORE:
+            audio = synthesize(text, voice, rate, pitch)
+        if not audio:
+            raise RuntimeError("No audio was received.")
+        TTS_CACHE.put(key, audio)
+        entry.audio = audio
+        return audio, False
+    except BaseException as exc:  # noqa: BLE001 - 交给上层统一映射成中文提示
+        entry.error = exc
+        raise
+    finally:
+        with _INFLIGHT_LOCK:
+            _INFLIGHT.pop(key, None)
+        entry.event.set()
+
+
 def friendly_tts_error(exc: BaseException) -> Tuple[str, str]:
     """返回 (错误代码, 面向用户的中文说明)。"""
     if isinstance(exc, asyncio.TimeoutError):
@@ -260,6 +333,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "ShengyiVoiceBridge/" + VERSION
     sys_version = ""
+    timeout = SOCKET_TIMEOUT_SECONDS
 
     # -- 基础工具 ----------------------------------------------------------
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -280,7 +354,12 @@ class BridgeHandler(BaseHTTPRequestHandler):
         # 拒绝普通网页的跨域调用，避免任意网站驱动本机合成服务。
         if origin is None:
             return True
-        return origin.startswith("chrome-extension://") or origin.startswith("extension://")
+        for prefix in ("chrome-extension://", "extension://"):
+            if origin.startswith(prefix):
+                if not ALLOWED_EXTENSIONS:
+                    return True
+                return origin[len(prefix):].strip().lower() in ALLOWED_EXTENSIONS
+        return False
 
     def _cors_headers(self, origin: Optional[str]) -> None:
         if origin:
@@ -424,16 +503,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
             return
 
         key = cache_key(text, voice, rate, pitch)
-        cached = TTS_CACHE.get(key)
-        if cached is not None:
-            self._send_audio(cached, origin, "HIT")
-            return
-
         started = time.time()
         try:
-            audio = synthesize(text, voice, rate, pitch)
-            if not audio:
-                raise edge_tts.exceptions.NoAudioReceived("No audio was received.") if hasattr(edge_tts, "exceptions") else RuntimeError("No audio was received")
+            audio, cache_hit = synthesize_coalesced(key, text, voice, rate, pitch)
         except Exception as exc:
             if VERBOSE:
                 traceback.print_exc()
@@ -444,14 +516,14 @@ class BridgeHandler(BaseHTTPRequestHandler):
             self._error(status, code, message, origin)
             return
 
-        TTS_CACHE.put(key, audio)
         if VERBOSE:
             sys.stderr.write(
-                "[synth] {} chars voice={} rate={} -> {} bytes in {:.0f} ms\n".format(
-                    len(text), voice, rate, len(audio), (time.time() - started) * 1000
+                "[synth] {} chars voice={} rate={} -> {} bytes in {:.0f} ms ({})\n".format(
+                    len(text), voice, rate, len(audio), (time.time() - started) * 1000,
+                    "HIT" if cache_hit else "MISS",
                 )
             )
-        self._send_audio(audio, origin, "MISS")
+        self._send_audio(audio, origin, "HIT" if cache_hit else "MISS")
 
     def _send_audio(self, audio: bytes, origin: Optional[str], cache_state: str) -> None:
         self.send_response(200)

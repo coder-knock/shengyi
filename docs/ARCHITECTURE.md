@@ -1,4 +1,4 @@
-# 声译 v1.2.0 · 架构文档
+# 声译 v1.2.1 · 架构文档
 
 > 本文档与 `docs/diagrams/shengyi-architecture.drawio` 保持同步。图中所有架构图均由 draw.io 绘制并导出为 PNG（非文本图）；修改图后请重新导出并覆盖 `docs/diagrams/*.png`。
 
@@ -69,7 +69,8 @@
 
 - Offscreen 因 `AUDIO_PLAYBACK` 空闲被回收时，Service Worker 通过 `restoreOffscreen(session)` 用 `storage.session` 中的会话、队列与 `currentIndex` 重建播放器；暂停中点击继续可无缝恢复。
 - 侧边栏与原文朗读互斥：原文开始播放时广播 `VB_PAGE_STARTED` 暂停侧边栏播放器；侧边栏 `playIndex()` 发送 `VB_PAGE_REQUEST action=stop` 结束原文会话。
-- 标签页 `onRemoved` / `onUpdated(status=loading)` 会清理会话、停止 Offscreen 与该标签页的后台预朗诵任务。
+- 标签页 `onRemoved` / `onUpdated(status=loading)` 会清理会话、停止 Offscreen 与该标签页的后台预朗诵任务；单页应用路由切换（`onUpdated` 带来 `changeInfo.url` 且协议 + 域名 + 路径变化）同样会结束会话并收起原文标注层，避免高亮落在已经替换掉的正文上。
+- **分块记忆化**：Offscreen 播放期间每 0.2 秒上报一次状态，`combinedState()` 每次都要用到当前片段与总数；`buildChunksForSession()` 用 `WeakMap` 按「会话对象 + 粒度 + 段落数组」缓存分块结果（3 万字文本每次重建约 2.5 ms），段落数组被整体替换时自动失效，避免播放期间反复重新分句。
 
 ## 3. 消息协议
 
@@ -121,7 +122,8 @@
 |  | `vb_voice_catalog` | `{ fetchedAt, voices }` 在线音色缓存 | Sidepanel / SW |
 |  | `vb_english_history` | `{ version, words: { key: { text, kind, meaning, level, status, firstSeenAt, lastSeenAt, seenCount, cardCount, lastSource } }, updatedAt }` 最多 600 条 | Sidepanel / 英语词卡 |
 | `chrome.storage.session` | `vbPendingAction` | 一次性动作（右键 / 图标） | SW / Sidepanel |
-|  | `vbPrefetchJob` | 预朗诵任务（items、completed、urgent、cursor、retryRound、retryAt…） | SW |
+|  | `vbPrefetchJob` | 预朗诵任务进度（completed、skipped、skipNotes、failCounts、urgent、cursor、retryRound、retryAt、lastSuccessAt…），**不含片段文本** | SW |
+|  | `vbPrefetchItems` | 预朗诵片段列表 `{ id, items }`，仅在创建任务时写一次 | SW |
 |  | `vbPageSession` | 原文朗读会话（blocks、granularity、voice、rate、currentIndex…） | SW |
 | IndexedDB | `shengyi-audio-v1` / `audio` | `key → { blob, bytes, savedAt, text?, voice?, rateToken? }` | SW / Offscreen / Sidepanel |
 
@@ -135,16 +137,19 @@
 
 | 状态 | 含义 | 进入条件 | 退出 |
 | --- | --- | --- | --- |
-| `running` | 正在按批（2 并发）合成 | `VB_PREFETCH_START` 且存在未缓存文本；或 waiting 自动恢复 / 手动立即重试 | 全部完成 → `done`；可重试失败 → `waiting`；不可重试失败 / 等待轮次用尽 → `error`；停止 → `stopped` |
-| `waiting` | 临时中断，等待自动重试 | 一批中某个片段在 3 次退避重试后仍失败（网络、超时、无音频、429/5xx） | 定时器 / alarm 到点 → `running`；用户「立即重试」→ `running`；「停止预朗诵」→ `stopped` |
-| `done` | 全部片段已缓存 | 队列清空 | 新任务替换 |
-| `stopped` | 用户停止或标签页清理 | `VB_PREFETCH_STOP` / `stopPrefetchForTab` | 手动「继续预朗诵」/ 新任务 |
-| `error` | 不可恢复或等待轮次用尽 | 参数错误（400/401/403/404/413/422）或 5 轮自动等待后仍失败 | 手动重试 / 新任务 |
+| `running` | 正在按批（2 并发）合成 | `VB_PREFETCH_START` 且存在未缓存文本；或 waiting 自动恢复 / 手动立即重试 | 全部完成或全部被跳过 → `done`；系统性失败 → `waiting`；等待轮次用尽 / 全部片段都无法合成 → `error`；停止 → `stopped` |
+| `waiting` | 临时中断，等待自动重试 | 整批都失败且属于系统性故障（语音桥离线、网络、超时、限流），或长时间没有任何片段成功 | 定时器 / alarm 到点 → `running`；用户「立即重试」→ `running`；「停止预朗诵」→ `stopped` |
+| `done` | 队列清空（全部已缓存，坏片段已被单独跳过） | 没有待合成片段 | 新任务替换 |
+| `stopped` | 用户停止或标签页清理 | `VB_PREFETCH_STOP`（按签名 / 任务 ID / 标签页） | 手动「继续预朗诵」/ 新任务 |
+| `error` | 不可恢复或等待轮次用尽 | 5 轮自动等待后仍失败；或所有片段都被判定无法合成（一条都没成功） | 手动重试 / 新任务 |
 
 - **单段重试**：每段内部最多 3 次尝试，退避 `700ms → 1800ms`；成功即写入 IndexedDB 并标记 `completed`。
 - **等待恢复**：批失败后依次等待 `3s → 8s → 18s → 35s → 55s`（共 5 轮）自动重试；同一内容任意一批成功后 `retryRound` 归零；成功完成的片段不会丢失。
+- **毒丸片段隔离**（`planBatchOutcome()`，纯函数可单测）：先区分「系统性故障」（`BRIDGE_OFFLINE` / `TTS_TIMEOUT` / `TTS_NETWORK` / `TTS_BLOCKED` / 408 / 429 / 网络错误消息）与「片段级故障」（400 系列参数错误、`TTS_NO_AUDIO`、`TTS_FAILED`）。只要同批有成功片段，或最近 2 分钟内成功过，就认为服务可用：片段级故障只累计该片段的失败次数，连续 3 批仍失败（或返回不可重试错误）时把它加入 `skipped` 并记录原因，其余片段继续合成；系统性故障才进入 `waiting`。全部片段都被跳过且一条都没成功时收尾为 `error`。
 - **保活与唤醒**：运行期间每 20 秒调用扩展 API 保活，并创建 1 分钟周期的 `vb-prefetch-keepalive` alarm；等待期间使用 timeout（短等待）+ `vb-prefetch-retry` alarm（长等待）+ 保活 interval；Service Worker 重启时 `resumePrefetch()` 恢复 running / waiting 任务。
-- **服务端可用性**：语音桥 `synthesize()` 对网络抖动 / 偶发无音频自动重试一次（约 450ms 间隔），明显参数 / 音色错误不重试；服务端 35s→22s 单次超时与浏览器 28s 超时配合，避免请求无限挂起。
+- **服务端可用性**：语音桥 `synthesize()` 对网络抖动 / 偶发无音频自动重试一次（约 450ms 间隔），明显参数 / 音色错误不重试；服务端 22s 单次超时与浏览器 28s 超时配合，避免请求无限挂起。
+- **并发合并与上限**：`synthesize_coalesced()` 对同一缓存键的并发请求只真正合成一次（预朗诵与播放同时要同一段时不会重复打接口），等待者复用首个请求的结果；全局信号量把同时合成数限制在 4 路以内，避免并发过高被微软限流；单连接读取超时 20 秒。
+- **可选扩展白名单**：设置环境变量 `SHENGYI_ALLOWED_EXTENSIONS` 后，只有名单内的扩展 ID 能调用语音桥；未设置时保持「任意 `chrome-extension://` 来源可调用」的兼容行为。
 - **界面表现**：侧边栏 `waiting` 状态显示「预存暂时中断：…；正在自动重试（第 n 次）…」，按钮变为「立即重试」，进度与已缓存数量保留；原文朗读条显示「重试中 n/5」。
 
 ## 6. 缓存管理

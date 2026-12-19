@@ -1247,7 +1247,13 @@ function applyPrefetchState(job) {
   if (current && previous && previous.id === current.id && previous.status === 'running' && current.status === 'done') {
     updatePreReadUI();
     if (refs.settingsDialog && refs.settingsDialog.open) updateAudioCacheInfo();
-    toast(`后台预朗诵完成 · ${current.total} ${unitWord()}已缓存`, 'success');
+    const skipped = Array.isArray(current.skippedKeys) ? current.skippedKeys.length : 0;
+    toast(
+      skipped
+        ? `后台预朗诵完成 · ${current.total} ${unitWord()}已缓存，跳过 ${skipped} 段`
+        : `后台预朗诵完成 · ${current.total} ${unitWord()}已缓存`,
+      'success'
+    );
     return;
   }
   updatePreReadUI();
@@ -1369,12 +1375,26 @@ function updatePreReadUI() {
 
   if (snapshot.total > 0 && snapshot.covered >= snapshot.total) {
     const playing = state.playing && !state.loadingAudio;
+    const skippedCount = job && Array.isArray(job.skippedKeys) ? job.skippedKeys.length : 0;
+    const skippedNote = skippedCount ? `（有 ${skippedCount} 段无法合成，已跳过）` : '';
     panel.className = 'preload-panel is-ready';
     refs.preloadBtnLabel.textContent = playing ? '暂停朗读' : '直接播放';
     refs.preloadIconUse.setAttribute('href', playing ? '#i-pause' : '#i-play');
     refs.preloadHint.textContent = playing
-      ? `已预存 ${total} ${word} · ${voiceName} · ${rateText}，正在直接播放缓存语音。`
-      : `已预存 ${total} ${word} · ${voiceName} · ${rateText}，点「直接播放」无需等待合成。`;
+      ? `已预存 ${total} ${word} · ${voiceName} · ${rateText}，正在直接播放缓存语音。${skippedNote}`
+      : `已预存 ${total} ${word} · ${voiceName} · ${rateText}，点「直接播放」无需等待合成。${skippedNote}`;
+    return;
+  }
+
+  if (job && job.status === 'done') {
+    const skippedCount = Array.isArray(job.skippedKeys) ? job.skippedKeys.length : 0;
+    const firstNote = Array.isArray(job.skipNotes) && job.skipNotes[0] ? job.skipNotes[0] : '';
+    panel.className = 'preload-panel';
+    refs.preloadBtnLabel.textContent = skippedCount ? '重新预朗诵' : '预朗诵';
+    refs.preloadIconUse.setAttribute('href', skippedCount ? '#i-refresh' : '#i-download');
+    refs.preloadHint.textContent = skippedCount
+      ? `后台预朗诵已结束：已缓存 ${snapshot.covered} / ${total} ${word}，另有 ${skippedCount} 段无法合成已跳过${firstNote ? `（${firstNote}）` : ''}。`
+      : `后台预朗诵已结束（已缓存 ${snapshot.covered} / ${total} ${word}）。`;
     return;
   }
 

@@ -3,8 +3,10 @@
 //   1. 把整篇朗读片段按小批次（2 并发）合成并写入 IndexedDB 语音缓存；
 //   2. 单段请求失败会自动退避重试；整批持续失败时进入 waiting 状态并定时自动恢复，
 //      避免网络短暂波动或微软朗读服务偶发抽风就显示「预存中断」；
-//   3. 任务状态与进度保存在 chrome.storage.session，SW 被回收后由 timeout / alarms / 消息续跑；
-//   4. 支持手动停止、立即重试、紧急段落优先（urgent）。
+//   3. 「毒丸片段」隔离：只要同批有其它片段合成成功，说明服务本身可用，
+//      某个片段反复失败（或返回不可重试的参数错误）时只跳过它，不再拖垮整篇；
+//   4. 任务状态与进度保存在 chrome.storage.session，SW 被回收后由 timeout / alarms / 消息续跑；
+//   5. 支持手动停止、立即重试、紧急段落优先（urgent）。
 
 import {
   makeAudioStorageKey, getCachedAudio, getCachedAudioKeys, putCachedAudio, pruneAudioCache
@@ -12,11 +14,17 @@ import {
 import { clampRate, toEdgeRate } from '../lib/settings.js';
 
 const JOB_KEY = 'vbPrefetchJob';
+const ITEMS_KEY = 'vbPrefetchItems';
 const BATCH_SIZE = 2;
 const REQUEST_TIMEOUT_MS = 28000;
 const ITEM_MAX_ATTEMPTS = 3;
 const ITEM_RETRY_DELAYS_MS = [700, 1800];
 const WAITING_DELAYS_MS = [3000, 8000, 18000, 35000, 55000];
+/** 服务可用时，同一片段连续失败这么多批就判定为「毒丸片段」并跳过。 */
+const ITEM_POISON_ROUNDS = 3;
+const MAX_SKIP_NOTES = 5;
+/** 最近这么久内成功过，就认为服务本身可用（用于「最后一段单独失败」时不做系统性退避）。 */
+const SERVICE_HEALTHY_WINDOW_MS = 120000;
 const KEEPALIVE_ALARM = 'vb-prefetch-keepalive';
 const RETRY_ALARM = 'vb-prefetch-retry';
 
@@ -27,17 +35,33 @@ let waitingTimer = null;
 let waitingKeepAlive = null;
 let waitingJobId = '';
 
-/** 判断错误是否值得重试：网络中断、超时、朗读服务无音频 / 限流 / 5xx 都重试；参数错误不重试。 */
+/** 明确不可重试的错误：参数错误、鉴权失败、目标不存在、请求体过大。 */
+export function isPermanentPrefetchError(error) {
+  const status = Number(error && error.status) || 0;
+  return [400, 401, 403, 404, 413, 422].includes(status);
+}
+
+/**
+ * 判断错误是否值得重试：网络中断、超时、朗读服务无音频 / 限流 / 5xx 都重试；
+ * 参数类错误（400/401/403/404/413/422）不重试。没有状态码时一律按可重试处理，
+ * 由退避与「毒丸片段」隔离兜底，避免因为一次偶发异常就判定整篇失败。
+ */
 export function isRetryablePrefetchError(error) {
   if (!error) return true;
-  const status = Number(error.status) || 0;
-  if ([400, 401, 403, 404, 413, 422].includes(status)) return false;
-  if (status === 408 || status === 429 || status >= 500) return true;
-  const code = String(error.code || '');
-  if (['BRIDGE_OFFLINE', 'TTS_TIMEOUT', 'TTS_NETWORK', 'TTS_NO_AUDIO', 'TTS_FAILED', 'TTS_BLOCKED'].includes(code)) return true;
-  const message = String(error.message || error || '');
-  if (/Failed to fetch|NetworkError|Load failed|timeout|aborted|超时/i.test(message)) return true;
-  return true;
+  return !isPermanentPrefetchError(error);
+}
+
+/**
+ * 判断错误是否属于「服务整体不可用」：语音桥没启动、网络断、微软限流或拒绝。
+ * 这类错误会让所有片段都失败，应当整批退避重试，而不是把片段逐个跳过。
+ */
+export function isSystemicPrefetchError(error) {
+  const code = String((error && error.code) || '');
+  if (['BRIDGE_OFFLINE', 'TTS_TIMEOUT', 'TTS_NETWORK', 'TTS_BLOCKED'].includes(code)) return true;
+  const status = Number(error && error.status) || 0;
+  if (status === 408 || status === 429) return true;
+  const message = String((error && error.message) || error || '');
+  return /Failed to fetch|NetworkError|Load failed|超时|timeout/i.test(message);
 }
 
 /** 单段内部的退避时间（毫秒），方便测试。 */
@@ -85,7 +109,7 @@ function publicState(job) {
     return {
       status: 'idle', id: '', signature: '', voice: '', rate: 1,
       total: 0, done: 0, error: '', source: '', tabId: null,
-      retryAt: 0, retryRound: 0, completedKeys: [], updatedAt: 0
+      retryAt: 0, retryRound: 0, completedKeys: [], skippedKeys: [], skipNotes: [], updatedAt: 0
     };
   }
   return {
@@ -102,16 +126,51 @@ function publicState(job) {
     retryAt: Number(job.retryAt) || 0,
     retryRound: Number(job.retryRound) || 0,
     completedKeys: Array.isArray(job.completed) ? job.completed.slice() : [],
+    skippedKeys: Array.isArray(job.skipped) ? job.skipped.slice() : [],
+    skipNotes: Array.isArray(job.skipNotes) ? job.skipNotes.slice() : [],
     updatedAt: job.updatedAt || 0
   };
 }
 
-function normalizeStoredJob(raw) {
-  if (!raw || typeof raw !== 'object' || !raw.id || !Array.isArray(raw.items)) return null;
-  const items = raw.items
+/** 已完成 / 已跳过片段的 Set 缓存：避免长文里 completed.includes 的 O(n²) 扫描。 */
+const completedSets = new WeakMap();
+const skippedSets = new WeakMap();
+
+function setFor(cache, job, list) {
+  let set = cache.get(job);
+  if (!set || set.size !== list.length) {
+    set = new Set(list);
+    cache.set(job, set);
+  }
+  return set;
+}
+
+function completedSet(job) {
+  return setFor(completedSets, job, job.completed);
+}
+
+function skippedSet(job) {
+  return setFor(skippedSets, job, job.skipped);
+}
+
+function normalizeStoredJob(raw, storedItems = null) {
+  if (!raw || typeof raw !== 'object' || !raw.id) return null;
+  const source = storedItems && storedItems.id === raw.id && Array.isArray(storedItems.items)
+    ? storedItems.items
+    : (Array.isArray(raw.items) ? raw.items : null);
+  if (!source) return null;
+  const items = source
     .filter((item) => item && typeof item.key === 'string' && typeof item.text === 'string')
     .map((item) => ({ key: item.key, text: item.text, count: Math.max(1, Number(item.count) || 1) }));
+  if (!items.length) return null;
   const total = items.reduce((sum, item) => sum + item.count, 0);
+  const failCounts = {};
+  if (raw.failCounts && typeof raw.failCounts === 'object') {
+    Object.keys(raw.failCounts).forEach((key) => {
+      const value = Number(raw.failCounts[key]) || 0;
+      if (value > 0) failCounts[key] = value;
+    });
+  }
   return {
     id: String(raw.id),
     signature: String(raw.signature || ''),
@@ -123,6 +182,10 @@ function normalizeStoredJob(raw) {
     done: Math.max(0, Math.min(total, Number(raw.done) || 0)),
     items,
     completed: Array.isArray(raw.completed) ? raw.completed.filter((key) => typeof key === 'string') : [],
+    skipped: Array.isArray(raw.skipped) ? raw.skipped.filter((key) => typeof key === 'string') : [],
+    skipNotes: Array.isArray(raw.skipNotes) ? raw.skipNotes.filter((note) => typeof note === 'string').slice(0, MAX_SKIP_NOTES) : [],
+    failCounts,
+    lastSuccessAt: Number(raw.lastSuccessAt) || 0,
     urgent: Array.isArray(raw.urgent) ? raw.urgent.filter((key) => typeof key === 'string') : [],
     cursor: Math.max(0, Math.min(items.length, Number(raw.cursor) || 0)),
     status: ['running', 'waiting', 'done', 'error', 'stopped'].includes(raw.status) ? raw.status : 'stopped',
@@ -136,10 +199,23 @@ function normalizeStoredJob(raw) {
   };
 }
 
+/**
+ * 保存任务：片段文本只在创建任务时写一次（ITEMS_KEY），之后每批只写轻量的进度字段，
+ * 避免长文每批都把整份任务（数万字符）序列化进 chrome.storage.session。
+ */
 async function saveJob(job) {
   try {
-    if (job) await chrome.storage.session.set({ [JOB_KEY]: job });
-    else await chrome.storage.session.remove(JOB_KEY);
+    if (!job) {
+      await chrome.storage.session.remove([JOB_KEY, ITEMS_KEY]);
+      return;
+    }
+    const { items, itemsDirty, ...progress } = job;
+    const payload = { [JOB_KEY]: progress };
+    if (itemsDirty && Array.isArray(items)) {
+      payload[ITEMS_KEY] = { id: job.id, items };
+      job.itemsDirty = false;
+    }
+    await chrome.storage.session.set(payload);
   } catch (error) {
     console.warn('[声译] 保存预朗诵任务失败：', error);
   }
@@ -149,8 +225,8 @@ async function loadJob({ force = false } = {}) {
   if (jobLoaded && !force) return activeJob;
   jobLoaded = true;
   try {
-    const stored = await chrome.storage.session.get(JOB_KEY);
-    activeJob = normalizeStoredJob(stored && stored[JOB_KEY]);
+    const stored = await chrome.storage.session.get([JOB_KEY, ITEMS_KEY]);
+    activeJob = normalizeStoredJob(stored && stored[JOB_KEY], stored && stored[ITEMS_KEY]);
   } catch (error) {
     activeJob = null;
   }
@@ -240,10 +316,11 @@ async function fetchBridgeAudio(job, text) {
 /** 单段合成：缓存命中直接跳过；失败按退避自动重试，最多 ITEM_MAX_ATTEMPTS 次。 */
 async function synthesizeItem(job, item, isActive) {
   let lastError = null;
+  const done = completedSet(job);
   for (let attempt = 1; attempt <= ITEM_MAX_ATTEMPTS; attempt += 1) {
     if (!isActive()) return { ok: false, aborted: true };
     try {
-      if (!job.completed.includes(item.key)) {
+      if (!done.has(item.key)) {
         const cached = await getCachedAudio(item.key).catch(() => null);
         if (!cached) {
           const blob = await fetchBridgeAudio(job, item.text);
@@ -262,13 +339,69 @@ async function synthesizeItem(job, item, isActive) {
 }
 
 function hasPending(job) {
-  return Boolean(job && job.items.some((item) => !job.completed.includes(item.key)));
+  if (!job) return false;
+  const done = completedSet(job);
+  const skipped = skippedSet(job);
+  return job.items.some((item) => !done.has(item.key) && !skipped.has(item.key));
+}
+
+/** 把某个片段标记为「跳过」：不再参与后续批次，也不影响其它片段继续合成。 */
+function skipItem(job, item, error) {
+  const skipped = skippedSet(job);
+  if (skipped.has(item.key)) return;
+  job.skipped.push(item.key);
+  skipped.add(item.key);
+  job.urgent = job.urgent.filter((key) => key !== item.key);
+  if (job.skipNotes.length < MAX_SKIP_NOTES) {
+    const preview = String(item.text || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    job.skipNotes.push(`${preview}${preview.length >= 24 ? '…' : ''}：${explainPrefetchError(error)}`);
+  }
+}
+
+/**
+ * 纯函数：根据一批合成结果决定后续动作（不依赖 chrome.*，便于单元测试）。
+ * - 服务整体不可用（语音桥离线 / 网络 / 限流，或长时间没有任何片段成功）→ 返回 systemic，由调用方进入等待退避；
+ * - 服务可用但个别片段失败 → 累计失败次数，达到 ITEM_POISON_ROUNDS 或遇到不可重试错误时跳过该片段，
+ *   其余片段继续合成，不再因为一个「毒丸片段」中断整篇预朗诵。
+ */
+export function planBatchOutcome({
+  failures = [],
+  successCount = 0,
+  lastSuccessAt = 0,
+  now = Date.now(),
+  failCounts = {}
+} = {}) {
+  const counts = { ...failCounts };
+  const serviceHealthy = successCount > 0
+    || (Number(lastSuccessAt) > 0 && now - Number(lastSuccessAt) < SERVICE_HEALTHY_WINDOW_MS);
+  const itemLevel = failures.filter(({ error }) => !isSystemicPrefetchError(error));
+  const systemic = failures.find(({ error }) => isSystemicPrefetchError(error)) || null;
+
+  if (itemLevel.length && serviceHealthy) {
+    const skip = [];
+    itemLevel.forEach(({ item, error }) => {
+      if (!item || typeof item.key !== 'string') return;
+      if (isPermanentPrefetchError(error)) {
+        skip.push({ item, error });
+        return;
+      }
+      const count = (counts[item.key] || 0) + 1;
+      counts[item.key] = count;
+      if (count >= ITEM_POISON_ROUNDS) skip.push({ item, error });
+    });
+    return { systemic: null, skip, counts };
+  }
+
+  const failure = (systemic || failures[0] || {}).error || null;
+  return { systemic: failure, skip: [], counts };
 }
 
 function pickBatch(job) {
+  const done = completedSet(job);
+  const skipped = skippedSet(job);
   const pendingByKey = new Map();
   job.items.forEach((item) => {
-    if (!job.completed.includes(item.key)) pendingByKey.set(item.key, item);
+    if (!done.has(item.key) && !skipped.has(item.key)) pendingByKey.set(item.key, item);
   });
   if (!pendingByKey.size) return [];
 
@@ -280,7 +413,7 @@ function pickBatch(job) {
   }
   for (let i = job.cursor; i < job.items.length && batch.length < BATCH_SIZE; i += 1) {
     const item = job.items[i];
-    if (!item || job.completed.includes(item.key)) continue;
+    if (!item || done.has(item.key) || skipped.has(item.key)) continue;
     if (!batch.includes(item)) batch.push(item);
   }
   return batch;
@@ -347,11 +480,8 @@ async function runLoop(job, token) {
     while (isActive() && job.status === 'running') {
       const batch = pickBatch(job);
       if (!batch.length) {
-        job.status = 'done';
-        job.error = '';
-        job.retryAt = 0;
-        job.retryRound = 0;
-        job.updatedAt = Date.now();
+        // 全部片段要么已缓存、要么被判定为无法合成。
+        settleFinishedJob(job);
         await saveJob(job);
         broadcast(job);
         pruneAudioCache().catch(() => {});
@@ -362,24 +492,42 @@ async function runLoop(job, token) {
       const results = await Promise.all(batch.map((item) => synthesizeItem(job, item, isActive)));
       if (!isActive()) return;
 
-      let failure = null;
+      const done = completedSet(job);
+      const failures = [];
+      let successCount = 0;
       results.forEach((result, index) => {
         const item = batch[index];
         if (result.ok) {
-          if (!job.completed.includes(item.key)) {
+          successCount += 1;
+          if (!done.has(item.key)) {
             job.completed.push(item.key);
+            done.add(item.key);
             job.done += item.count;
           }
           job.urgent = job.urgent.filter((key) => key !== item.key);
-        } else if (!result.aborted && !failure) {
-          failure = result.error || new Error('语音合成失败');
+          if (job.failCounts[item.key]) delete job.failCounts[item.key];
+        } else if (!result.aborted) {
+          failures.push({ item, error: result.error || new Error('语音合成失败') });
         }
       });
-      while (job.cursor < job.items.length && job.completed.includes(job.items[job.cursor].key)) {
+      if (successCount > 0) job.lastSuccessAt = Date.now();
+      while (job.cursor < job.items.length && (done.has(job.items[job.cursor].key) || skippedSet(job).has(job.items[job.cursor].key))) {
         job.cursor += 1;
       }
 
-      if (failure) {
+      // 区分「服务不可用」（整批都会失败）与「个别片段有问题」（只影响它自己）。
+      const plan = planBatchOutcome({
+        failures,
+        successCount,
+        lastSuccessAt: job.lastSuccessAt,
+        failCounts: job.failCounts
+      });
+      job.failCounts = plan.counts;
+      plan.skip.forEach(({ item, error }) => skipItem(job, item, error));
+
+      if (plan.systemic) {
+        // 语音桥离线 / 网络异常 / 服务限流：沿用等待 + 退避自动恢复。
+        const failure = plan.systemic;
         job.error = explainPrefetchError(failure);
         if (isRetryablePrefetchError(failure)) {
           const round = (Number(job.retryRound) || 0) + 1;
@@ -408,7 +556,7 @@ async function runLoop(job, token) {
 
       // 任意一批完全成功：重置自动恢复计数，继续保持 running。
       job.status = 'running';
-      job.error = '';
+      job.error = job.skipped.length ? `已跳过 ${job.skipped.length} 段无法合成的内容，其余已缓存` : '';
       job.retryAt = 0;
       job.retryRound = 0;
       job.updatedAt = Date.now();
@@ -528,7 +676,12 @@ export async function handlePrefetchStart(payload) {
     total,
     done,
     items,
+    itemsDirty: true,
     completed,
+    skipped: [],
+    skipNotes: [],
+    failCounts: {},
+    lastSuccessAt: 0,
     urgent: [],
     cursor: 0,
     status: pending ? 'running' : 'done',
@@ -597,15 +750,27 @@ export async function handlePrefetchGet() {
   return { ok: true, state: publicState(job) };
 }
 
+/** 没有待合成片段时收尾：全部跳过且一条都没成功 → 记为错误，否则记为完成。 */
+function settleFinishedJob(job) {
+  if (job.done === 0 && job.skipped.length) {
+    job.status = 'error';
+    job.error = `所有片段都无法合成：${job.skipNotes[0] || '语音服务返回异常'}`;
+  } else {
+    job.status = 'done';
+    job.error = job.skipped.length ? `已跳过 ${job.skipped.length} 段无法合成的内容，其余已缓存` : '';
+  }
+  job.retryAt = 0;
+  job.retryRound = 0;
+  job.updatedAt = Date.now();
+}
+
 /** Service Worker 启动 / 被事件唤醒时续跑未完成或等待重试的任务。 */
 export async function resumePrefetch() {
   const job = await loadJob();
   if (!job) return;
   if (job.status === 'running') {
     if (!hasPending(job)) {
-      job.status = 'done';
-      job.error = '';
-      job.updatedAt = Date.now();
+      settleFinishedJob(job);
       await saveJob(job);
       broadcast(job);
       clearKeepAliveAlarm();
@@ -616,11 +781,7 @@ export async function resumePrefetch() {
   }
   if (job.status === 'waiting') {
     if (!hasPending(job)) {
-      job.status = 'done';
-      job.error = '';
-      job.retryAt = 0;
-      job.retryRound = 0;
-      job.updatedAt = Date.now();
+      settleFinishedJob(job);
       await saveJob(job);
       broadcast(job);
       clearWaitingTimer();
@@ -631,24 +792,6 @@ export async function resumePrefetch() {
     } else {
       scheduleWaitingResume(job);
     }
-  }
-}
-
-/** 标签页关闭或跳转时，停止属于该标签页的后台任务。 */
-export async function stopPrefetchForTab(tabId) {
-  const job = await loadJob();
-  if (!job || job.tabId !== tabId) return;
-  if (job.status === 'running' || job.status === 'waiting') {
-    activeToken = null;
-    clearWaitingTimer();
-    clearKeepAliveAlarm();
-    job.status = 'stopped';
-    job.error = '';
-    job.retryAt = 0;
-    job.retryRound = 0;
-    job.updatedAt = Date.now();
-    await saveJob(job);
-    broadcast(job);
   }
 }
 
