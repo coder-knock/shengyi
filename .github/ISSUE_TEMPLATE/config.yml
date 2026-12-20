@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 提问与讨论
+    url: https://github.com/coder-knock/shengyi/discussions
+    about: 使用问题、用法咨询、想法交流
+  - name: 项目主页
+    url: https://shengyi.coderknock.com
+    about: 功能介绍、界面预览与下载
+  - name: 常见问题（Wiki）
+    url: https://github.com/coder-knock/shengyi/wiki/常见问题
+    about: 安装、语音桥、Notion、翻译引擎等常见问题解答

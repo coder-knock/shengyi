@@ -94,6 +94,11 @@ a:hover { text-decoration: underline; }
 .btn-ghost { border-color: var(--line); background: rgba(255, 255, 255, 0.04); color: var(--text); }
 .btn-ghost:hover { border-color: var(--line-strong); background: var(--accent-soft); }
 
+/* GitHub 按钮：跟随品牌色，图标居中 */
+.btn-gh { gap: 7px; padding-left: 12px; padding-right: 14px; }
+.btn-gh .gh-ico { flex: none; opacity: 0.88; transition: opacity 0.16s ease; }
+.btn-gh:hover .gh-ico { opacity: 1; }
+
 /* ---------- Hero ---------- */
 .hero { padding: clamp(48px, 8vw, 96px) 0 clamp(40px, 6vw, 72px); }
 .hero-inner { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 56px); align-items: center; }
@@ -179,6 +184,17 @@ code {
 .site-foot { border-top: 1px solid var(--line); padding: 30px 0 40px; background: rgba(3, 9, 15, 0.6); }
 .foot-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .foot-note { margin: 0; font-size: 13px; color: var(--text-faint); }
+.foot-links { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.foot-links a {
+  font-size: 13.5px; color: var(--text-dim); text-decoration: none;
+  border-bottom: 1px solid transparent; transition: color 0.16s ease, border-color 0.16s ease;
+}
+.foot-links a:hover { color: var(--accent); border-bottom-color: var(--line-strong); }
+
+@media (max-width: 720px) {
+  .foot-inner { flex-direction: column; align-items: flex-start; }
+  .foot-links { gap: 8px 16px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

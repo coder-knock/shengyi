@@ -1,0 +1,78 @@
+name: Bug 报告
+description: 报告声译/拿客声译的一个问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你反馈！请先确认已看过 [Wiki 的常见问题](https://github.com/coder-knock/shengyi/wiki/常见问题)。
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 描述你看到的现象
+      placeholder: 在某个页面上点击朗读后，朗读条没有出现……
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 https://example.com
+        2. 点击工具栏图标
+        3. 观察到……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望的结果
+    validations:
+      required: true
+
+  - type: input
+    id: bridge
+    attributes:
+      label: 语音桥状态
+      description: 执行 curl http://127.0.0.1:8765/health 的输出（粘贴完整 JSON）
+      placeholder: '{"ok": true, ...}'
+    validations:
+      required: false
+
+  - type: input
+    id: chrome
+    attributes:
+      label: Chrome 版本
+      placeholder: 120.0.6099.109
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统
+      placeholder: macOS 14.4 / Windows 11
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错截图 / 日志
+      description: 扩展页面的错误信息，或 `chrome://extensions` → 扩展 →「检查视图 Service Worker」里的报错
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 请确认
+      options:
+        - label: 我已更新到最新版本
+        - label: 我已重启语音桥服务
+        - label: 我在 `chrome://extensions` 里重新加载过扩展

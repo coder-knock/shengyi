@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  logic:
+    name: 扩展逻辑与品牌测试（Node ${{ matrix.node }}）
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '22']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 运行单元测试
+        run: node tests/run-tests.mjs
+
+      - name: 运行品牌测试
+        run: node --test tests/brand.test.mjs
+
+  bridge:
+    name: 语音桥测试（Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: 运行语音桥测试
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r bridge/requirements.txt
+          python3 tests/test_bridge.py
+
+  lint:
+    name: 语法与清单检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 校验所有 JS 文件语法
+        run: |
+          find extension bridge scripts tests -name '*.js' -o -name '*.mjs' | while read -r f; do
+            node --check "$f" || exit 1
+          done
+
+      - name: 校验 manifest.json 合法性
+        run: |
+          node -e "
+            const m = require('./extension/manifest.json');
+            if (m.manifest_version !== 3) throw new Error('manifest_version 必须为 3');
+            if (!m.version) throw new Error('缺少 version');
+            console.log('manifest OK:', m.name, m.version);
+          "
+
+      - name: 扫描仓库中的硬编码凭据
+        run: |
+          if grep -rInE "(secret_[A-Za-z0-9]{16,}|ntn_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{24,}|ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{12,}|LTAI[0-9A-Za-z]{12,})" \
+               --exclude-dir=.git --exclude-dir=dist . ; then
+            echo "::error:: 检测到疑似硬编码凭据，请移除后重试"
+            exit 1
+          fi
+          echo "凭据扫描通过"
+
+  package:
+    name: 打包产物校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 生成扩展包并校验结构
+        run: |
+          bash scripts/package.sh
+          test -f dist/shengyi-extension-*.zip
+          unzip -l dist/shengyi-extension-*.zip | grep -q manifest.json
+          echo "打包校验通过"

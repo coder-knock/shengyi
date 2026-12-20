@@ -1,6 +1,12 @@
 # 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.5
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-00D4FF.svg)](LICENSE)
+[![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4.svg)](extension/manifest.json)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![Issues](https://img.shields.io/badge/Issues-欢迎反馈-0E7490.svg)](https://github.com/coder-knock/shengyi/issues)
+
 > 扩展内品牌名：**拿客声译（KNOCK · READ & TRANSLATE）**；本文档与代码路径沿用项目名「声译 / shengyi」。
+> 已按 [MIT 协议](LICENSE) 开源，欢迎提 Issue 与 PR；参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，深入说明见 [文档中心](docs/wiki/Home.md)。
 
 > 让每一段文字，都有声音。  
 > 点击工具栏图标，不打开侧边栏，直接在原网页中朗读并高亮当前段落 / 当前句。  
@@ -10,6 +16,8 @@
 ![原文朗读：在网页中高亮当前段落并显示朗读条](docs/inline-reading.png)
 
 > 完整架构说明（含 draw.io 源图）见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)；英语学习方法与 Notion 词卡方法学见 [`docs/ENGLISH_LEARNING.md`](docs/ENGLISH_LEARNING.md)。
+>
+> 主页 <https://shengyi.coderknock.com> · 源码 <https://github.com/coder-knock/shengyi> · 文档 <docs/wiki/Home.md> · Wiki <https://github.com/coder-knock/shengyi/wiki>
 
 ![声译总体架构（draw.io 绘制）](docs/diagrams/01-overview.png)
 
@@ -329,12 +337,18 @@ shengyi/
 │   ├── styles/theme.css
 │   └── icons/                      # 16 / 48 / 128 PNG
 ├── bridge/                         # Edge TTS 本地语音桥（仅标准库 + edge-tts：自动重试、并发合并、并发上限）
-├── scripts/                        # start-bridge.command / start-bridge.sh / build-preview.py / package.sh
+├── scripts/                        # start-bridge.command / start-bridge.sh / build-preview.py / package.sh / publish-wiki.sh
 ├── tests/                          # run-tests.mjs（52 项）/ test_bridge.py（17 项）/ fixtures
+├── .github/                        # CI 工作流、Issue / PR 模板、SECURITY
+├── LICENSE                         # MIT 协议
+├── CONTRIBUTING.md                 # 贡献指南（分支 / 提交规范 / PR 流程 / 测试写法）
+├── CODE_OF_CONDUCT.md              # 行为准则
 ├── preview/                        # 本地视觉验收 Mock（模拟预朗诵 / AI / Notion，不随扩展发布）
 ├── docs/
+│   ├── wiki/                       # 文档中心（12 篇：安装 / 用法 / 设置 / 翻译 / Notion / 英语 / 缓存 / 架构 / 开发 / 贡献）
 │   ├── ARCHITECTURE.md             # 架构文档（运行上下文 / 消息协议 / 存储 / 重试状态机 / 英语词卡）
 │   ├── ENGLISH_LEARNING.md         # 英语学习法与笔记法研究综述 + Notion 融合说明
+│   ├── DEPLOY.md                   # 主页部署手册（ESA 部署 / 证书 / DNS / 本地代理排查）
 │   ├── diagrams/                   # draw.io 源文件 + 三张导出 PNG + 生成脚本
 │   └── *.png                       # README 精选截图
 └── shots/                          # 完整验收截图（不入 git）
@@ -353,6 +367,7 @@ npm run test:bridge       # 仅语音桥测试
 
 npm run preview           # 重新生成 preview/panel-preview.html 并启动 8090 静态服务
 npm run package           # 打包 dist/shengyi-extension-<版本>.zip 与 shengyi-complete-<版本>.zip
+bash scripts/publish-wiki.sh --push   # 把 docs/wiki/ 同步到 GitHub Wiki（需先在浏览器建过首个页面）
 npm run bridge            # 启动本地语音桥（等价于 python3 bridge/server.py）
 
 # 也可以直接运行（无需 npm）
@@ -395,13 +410,48 @@ bash scripts/package.sh
 - 英语词卡需要先在「设置 → 翻译模型」配置可用的 OpenAI 兼容接口；英语分析不保证 AI 每次返回的短语 / 生词都最适合你，请按需勾选。Notion 词卡库由扩展按约定属性创建；如果你改属性名，保存可能失败。真实 Notion 工作区写入未做自动化实测，请先用 1–2 张卡验证。本地学习历史仅保存在当前浏览器，换设备依赖 Notion 词卡库历史合并（每次最多读取 200 条）。
 - 后台预朗诵的自动重试在连续 5 轮等待（约 2 分钟）后仍失败会转为「预存中断」，此时需检查语音桥 / 网络后点「重试预朗诵」；个别片段无法合成时会被单独跳过并提示原因（不会中断整篇）；浏览器关闭后未完成任务不会在下次打开时自动继续（已写入缓存的片段保留）。
 
-## 11. 参考
+## 11. 开源与贡献
+
+本项目按 **[MIT 协议](LICENSE)** 开源（© 2026 声译 / 拿客声译 contributors）：可自由使用、修改、再分发与商用，只需保留版权与许可声明。
+
+### 11.1 参与方式
+
+| 途径 | 入口 |
+| --- | --- |
+| 提问与讨论 | [Discussions](https://github.com/coder-knock/shengyi/discussions) |
+| 报告 Bug / 提需求 | [Issues](https://github.com/coder-knock/shengyi/issues)（有 Bug / 功能两个模板） |
+| 提交代码 | [CONTRIBUTING.md](CONTRIBUTING.md)（分支命名、提交规范、PR 流程、测试写法） |
+| 行为准则 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |
+| 安全问题 | [.github/SECURITY.md](.github/SECURITY.md)（**请勿公开 Issue 报告**，用仓库的私密漏洞报告入口） |
+
+### 11.2 开发约定
+
+- **不污染网页 DOM**：标注层使用 Shadow DOM + CSS Custom Highlight API，不往正文插节点。
+- **纯逻辑放 `lib/`**：`lib/` 下的模块不依赖 `chrome.*`，可单独单测。
+- **网络请求可取消**：统一 `AbortSignal.timeout()` / `AbortController`。
+- **新增功能必须带单测**：修 bug 请先写一个能复现的失败测试。
+- **不引入硬编码密钥**：API Key、Notion Token 一律由用户在设置里填。
+
+### 11.3 隐私红线（PR 硬性约束）
+
+- ❌ 不新增统计 / 埋点 / 后台上报 SDK
+- ❌ 不把用户选中的网页内容、阅读历史、密钥发往第三方（除用户主动配置的翻译模型与 Notion）
+- ❌ 不在仓库里出现真实密钥、Token 或用户数据
+- ❌ 语音桥只监听回环地址，且校验 `Host` 与 `Origin`
+
+CI 会在每次 PR 上自动跑单元测试、语法检查、凭据扫描与打包校验。
+
+---
+
+## 12. 参考
 
 - 正文提取的可见性判断与「点击工具栏图标优先读选区」交互，参考了用户提供的 `读译侧栏-Chrome插件-v0.3-修复版`：`innerText` + `getClientRects` + 计算样式判断可见性、语义容器优先、`innerText` 兜底。原项目未包含在本仓库，仅借鉴思路并重写实现。
-- 项目内文档：[架构文档](docs/ARCHITECTURE.md)（图中所有架构图均由 draw.io 绘制，源文件 `docs/diagrams/shengyi-architecture.drawio`）· [主页部署手册](docs/DEPLOY.md)· [英语学习方法与 Notion 词卡](docs/ENGLISH_LEARNING.md)。
+- 项目内文档：[文档中心](docs/wiki/Home.md) · [架构文档](docs/ARCHITECTURE.md)（图中所有架构图均由 draw.io 绘制，源文件 `docs/diagrams/shengyi-architecture.drawio`）· [主页部署手册](docs/DEPLOY.md)· [英语学习方法与 Notion 词卡](docs/ENGLISH_LEARNING.md)。
 - 浏览器能力：[Chrome Side Panel API](https://developer.chrome.com/docs/extensions/reference/api/sidePanel) · [Chrome Offscreen API](https://developer.chrome.com/docs/extensions/reference/api/offscreen) · [Chrome Alarms API](https://developer.chrome.com/docs/extensions/reference/api/alarms) · [CSS Custom Highlight API](https://developer.mozilla.org/docs/Web/API/CSS_Custom_Highlight_API) · [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api)。
 - 服务与学习法来源：[edge-tts](https://github.com/rany2/edge-tts) · [Notion API](https://developers.notion.com/reference/intro) · [Edgepedia: Spacing effect](https://www.edgepedia.org/spacing-effect) · [Lexpad: Sentence mining](https://lexpad.app/guides/sentence-mining) · [Zettelkasten 入门](https://zettelkasten.de/introduction/) · [Notion Cornell Notes 模板](https://www.notion.com/da/templates/cornell-notes-2026)；完整列表见 `docs/ENGLISH_LEARNING.md`。
 
 ---
 
 声译 v1.2.5 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
+
+开源许可：[MIT](LICENSE) © 2026 声译 / 拿客声译 contributors
