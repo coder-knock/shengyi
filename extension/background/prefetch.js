@@ -11,7 +11,7 @@
 import {
   makeAudioStorageKey, getCachedAudio, getCachedAudioKeys, putCachedAudio, pruneAudioCache
 } from '../lib/audio-cache.js';
-import { clampRate, toEdgeRate } from '../lib/settings.js';
+import { clampRate, toEdgeRate, bridgeAddressSpace } from '../lib/settings.js';
 
 const JOB_KEY = 'vbPrefetchJob';
 const ITEMS_KEY = 'vbPrefetchItems';
@@ -256,27 +256,23 @@ function explainPrefetchError(error) {
 }
 
 async function fetchBridgeAudio(job, text) {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    try {
-      controller.abort();
-    } catch (error) {
-      // 忽略
-    }
-  }, REQUEST_TIMEOUT_MS);
+  // 预朗诵属于「之后可能要用」的数据：用 AbortSignal.timeout 做声明式超时，
+  // 并声明低优先级，避免和用户当前正在播放的那一段抢带宽。
+  const options = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    priority: 'low',
+    body: JSON.stringify({ text, voice: job.voice, rate: job.rateToken, pitch: '+0Hz' })
+  };
+  const addressSpace = bridgeAddressSpace(job.bridgeUrl);
+  if (addressSpace) options.targetAddressSpace = addressSpace;
 
   let response;
   try {
-    response = await fetch(`${job.bridgeUrl}/synthesize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({ text, voice: job.voice, rate: job.rateToken, pitch: '+0Hz' })
-    });
+    response = await fetch(`${job.bridgeUrl}/synthesize`, options);
   } catch (error) {
-    if (timedOut) {
+    if (error && error.name === 'TimeoutError') {
       const timeoutError = new Error('语音合成超时');
       timeoutError.code = 'TTS_TIMEOUT';
       throw timeoutError;
@@ -284,8 +280,6 @@ async function fetchBridgeAudio(job, text) {
     const networkError = new Error('Failed to fetch');
     networkError.code = 'BRIDGE_OFFLINE';
     throw networkError;
-  } finally {
-    clearTimeout(timer);
   }
 
   if (!response.ok) {

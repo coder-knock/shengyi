@@ -5,7 +5,7 @@
 import {
   makeAudioStorageKey, getCachedAudio, putCachedAudio
 } from '../lib/audio-cache.js';
-import { clampRate, normalizeBridgeUrl, toEdgeRate } from '../lib/settings.js';
+import { clampRate, normalizeBridgeUrl, toEdgeRate, bridgeAddressSpace } from '../lib/settings.js';
 
 const audio = new Audio();
 audio.preload = 'auto';
@@ -67,28 +67,23 @@ function explainAudioError(error) {
   return '语音合成失败，请稍后重试';
 }
 
-async function requestBridge(text, voice, rate) {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    try {
-      controller.abort();
-    } catch (error) {
-      // 忽略
-    }
-  }, REQUEST_TIMEOUT_MS);
+async function requestBridge(text, voice, rate, { background = false } = {}) {
+  const options = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    body: JSON.stringify({ text, voice, rate: toEdgeRate(rate), pitch: '+0Hz' })
+  };
+  // 预取后面几段属于后台请求：降低优先级，不和当前正在播放的这一段抢带宽。
+  if (background) options.priority = 'low';
+  const addressSpace = bridgeAddressSpace(state.bridgeUrl);
+  if (addressSpace) options.targetAddressSpace = addressSpace;
 
   let response;
   try {
-    response = await fetch(`${state.bridgeUrl}/synthesize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({ text, voice, rate: toEdgeRate(rate), pitch: '+0Hz' })
-    });
+    response = await fetch(`${state.bridgeUrl}/synthesize`, options);
   } catch (error) {
-    if (timedOut) {
+    if (error && error.name === 'TimeoutError') {
       const timeoutError = new Error('语音合成超时');
       timeoutError.code = 'TTS_TIMEOUT';
       throw timeoutError;
@@ -96,8 +91,6 @@ async function requestBridge(text, voice, rate) {
     const networkError = new Error('Failed to fetch');
     networkError.code = 'BRIDGE_OFFLINE';
     throw networkError;
-  } finally {
-    clearTimeout(timer);
   }
 
   if (!response.ok) {
@@ -120,7 +113,7 @@ async function requestBridge(text, voice, rate) {
   return blob;
 }
 
-async function fetchAudioBlob(text, voice, rate) {
+async function fetchAudioBlob(text, voice, rate, { background = false } = {}) {
   const key = audioKey(text, voice, rate);
   if (memoryCache.has(key)) {
     const cached = memoryCache.get(key);
@@ -138,7 +131,7 @@ async function fetchAudioBlob(text, voice, rate) {
         rememberBlob(key, cached);
         return cached;
       }
-      const blob = await requestBridge(text, voice, rate);
+      const blob = await requestBridge(text, voice, rate, { background });
       rememberBlob(key, blob);
       putCachedAudio(key, blob, { text, voice, rateToken: toEdgeRate(rate) }).catch(() => {});
       return blob;
@@ -211,7 +204,7 @@ function prefetchNext(index) {
     if (!chunk || !chunk.text) continue;
     const key = audioKey(chunk.text, state.voice, state.rate);
     if (memoryCache.has(key) || inFlight.has(key)) continue;
-    fetchAudioBlob(chunk.text, state.voice, state.rate).catch(() => {});
+    fetchAudioBlob(chunk.text, state.voice, state.rate, { background: true }).catch(() => {});
   }
 }
 
@@ -371,7 +364,9 @@ async function setRate(nextRate) {
   const wasActive = state.playing || state.loading;
   const index = state.currentIndex;
   state.rate = rate;
+  // 暂停状态下也要丢掉旧音频并按新语速重新合成，否则点播放会复用旧语速的缓存音频。
   if (wasActive) await playIndex(index, true);
+  else if (state.hasStarted && audio.src) await playIndex(index, false);
   else emit();
 }
 
@@ -382,7 +377,9 @@ async function setVoice(nextVoice) {
   const wasActive = state.playing || state.loading;
   const index = state.currentIndex;
   state.voice = voice;
+  // 同上：暂停时切换音色也必须重新合成，避免播放旧音色的音频。
   if (wasActive) await playIndex(index, true);
+  else if (state.hasStarted && audio.src) await playIndex(index, false);
   else emit();
 }
 
@@ -416,7 +413,9 @@ function loadSession(message) {
   state.rate = clampRate(session.rate);
   state.bridgeUrl = normalizeBridgeUrl(session.bridgeUrl || 'http://127.0.0.1:8765');
   state.granularity = session.granularity === 'sentence' ? 'sentence' : 'paragraph';
-  state.currentIndex = clampIndex(session.startIndex, state.chunks.length);
+  // startIndex 由调用方放在消息顶层（恢复会话时尤其重要，否则会退回第 1 段）
+  const startIndex = message && message.startIndex !== undefined ? message.startIndex : session.startIndex;
+  state.currentIndex = clampIndex(startIndex, state.chunks.length);
   state.hasStarted = false;
   state.playing = false;
   state.loading = false;

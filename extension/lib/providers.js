@@ -37,6 +37,11 @@ export function autoTargetForSource(sourceLang) {
 // ---------------------------------------------------------------------------
 // 工具
 // ---------------------------------------------------------------------------
+/** AI 翻译的批次并发数：3 路既明显缩短长文翻译时间，又不易触发接口限流。 */
+const AI_BATCH_CONCURRENCY = 3;
+/** 遇到限流 / 服务端临时错误时的自动重试次数与退避时间。 */
+const AI_RATE_LIMIT_RETRIES = 1;
+const AI_RATE_LIMIT_BACKOFF_MS = 1200;
 function createAbortError() {
   try {
     return new DOMException('操作已取消', 'AbortError');
@@ -443,6 +448,22 @@ async function callOpenAI(texts, ctx) {
   return cleanModelOutput(content);
 }
 
+/** 限流（429）或服务端临时错误（503）时退避后重试一次，避免并发批次被一次抖动打断。 */
+async function callOpenAIWithRetry(texts, ctx) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await callOpenAI(texts, ctx);
+    } catch (error) {
+      const status = error && Number(error.status);
+      const retryable = (status === 429 || status === 503) && attempt < AI_RATE_LIMIT_RETRIES;
+      if (!retryable) throw error;
+      throwIfAborted(ctx.signal);
+      await new Promise((resolve) => setTimeout(resolve, AI_RATE_LIMIT_BACKOFF_MS * (attempt + 1)));
+      throwIfAborted(ctx.signal);
+    }
+  }
+}
+
 async function openAITranslateBatch(texts, ctx) {
   const results = new Array(texts.length).fill('');
   // 按总字符数与条数分批，减少请求次数并保持段落对齐。
@@ -461,39 +482,60 @@ async function openAITranslateBatch(texts, ctx) {
   if (current.length) batches.push(current);
 
   let done = 0;
-  for (const batch of batches) {
+  const report = (count) => {
+    done += count;
+    if (typeof ctx.onProgress === 'function') ctx.onProgress(done);
+  };
+
+  const runBatch = async (batch) => {
     throwIfAborted(ctx.signal);
     if (batch.length === 1) {
-      const value = await callOpenAI([batch[0].text], ctx);
+      const value = await callOpenAIWithRetry([batch[0].text], ctx);
       if (!value) throw new TranslationError('AI 模型返回了空内容，请检查模型是否支持文本对话。', 'AI_EMPTY');
       results[batch[0].index] = value;
-      done += 1;
-      if (typeof ctx.onProgress === 'function') ctx.onProgress(done);
-      continue;
+      report(1);
+      return;
     }
 
-    const output = await callOpenAI(batch.map((item) => item.text), ctx);
+    const output = await callOpenAIWithRetry(batch.map((item) => item.text), ctx);
     const parsed = parseSegments(output, batch.length);
 
     if (parsed) {
       parsed.forEach((value, i) => {
         results[batch[i].index] = value;
       });
-      done += batch.length;
-      if (typeof ctx.onProgress === 'function') ctx.onProgress(done);
-      continue;
+      report(batch.length);
+      return;
     }
 
     // 模型没有按标签返回：退回逐段翻译，保证段落对齐与结果可用。
     for (const item of batch) {
       throwIfAborted(ctx.signal);
-      const value = await callOpenAI([item.text], ctx);
+      const value = await callOpenAIWithRetry([item.text], ctx);
       if (!value) throw new TranslationError('AI 模型返回了空内容，请检查模型是否支持文本对话。', 'AI_EMPTY');
       results[item.index] = value;
-      done += 1;
-      if (typeof ctx.onProgress === 'function') ctx.onProgress(done);
+      report(1);
     }
-  }
+  };
+
+  // 小并发（默认 3）跑批次：长文翻译时间明显缩短，又不至于触发大多数接口的限流。
+  // 结果按 index 写回，顺序与进度计数都不受影响；任一批失败后不再领取新批次。
+  let cursor = 0;
+  let failure = null;
+  const worker = async () => {
+    while (!failure && cursor < batches.length) {
+      const batch = batches[cursor];
+      cursor += 1;
+      try {
+        await runBatch(batch);
+      } catch (error) {
+        if (!failure) failure = error;
+      }
+    }
+  };
+  const workerCount = Math.min(AI_BATCH_CONCURRENCY, batches.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (failure) throw failure;
   return results;
 }
 

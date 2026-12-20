@@ -1,4 +1,4 @@
-# 声译 v1.2.1 · 架构文档
+# 声译 v1.2.2 · 架构文档
 
 > 本文档与 `docs/diagrams/shengyi-architecture.drawio` 保持同步。图中所有架构图均由 draw.io 绘制并导出为 PNG（非文本图）；修改图后请重新导出并覆盖 `docs/diagrams/*.png`。
 
@@ -67,7 +67,8 @@
 | 2 | IndexedDB `shengyi-audio-v1` | 500 条 / 60 MB；跨侧边栏、Offscreen、Service Worker 共享；断网或语音桥离线仍可播放 |
 | 3 | 本地语音桥 `POST /synthesize` | Edge TTS；服务端内存缓存 + 单次自动重试；浏览器侧同时有超时保护 |
 
-- Offscreen 因 `AUDIO_PLAYBACK` 空闲被回收时，Service Worker 通过 `restoreOffscreen(session)` 用 `storage.session` 中的会话、队列与 `currentIndex` 重建播放器；暂停中点击继续可无缝恢复。
+- Offscreen 因 `AUDIO_PLAYBACK` 空闲被回收时，Service Worker 通过 `restoreOffscreen(session)` 用 `storage.session` 中的会话、队列与 `currentIndex` 重建播放器；暂停中点击继续可无缝恢复。`startIndex` 由调用方放在消息顶层，`loadSession()` 优先读取它，**保证恢复后停在原段落而不是退回第 1 段**（实测：销毁 Offscreen 后恢复，修复前回到第 1 段，修复后保持第 4 段）。
+- 暂停状态下切换音色 / 语速同样会丢弃旧音频并按新设置重新合成（`setRate` / `setVoice`），避免点播放时复用旧音色的缓存音频。
 - 侧边栏与原文朗读互斥：原文开始播放时广播 `VB_PAGE_STARTED` 暂停侧边栏播放器；侧边栏 `playIndex()` 发送 `VB_PAGE_REQUEST action=stop` 结束原文会话。
 - 标签页 `onRemoved` / `onUpdated(status=loading)` 会清理会话、停止 Offscreen 与该标签页的后台预朗诵任务；单页应用路由切换（`onUpdated` 带来 `changeInfo.url` 且协议 + 域名 + 路径变化）同样会结束会话并收起原文标注层，避免高亮落在已经替换掉的正文上。
 - **分块记忆化**：Offscreen 播放期间每 0.2 秒上报一次状态，`combinedState()` 每次都要用到当前片段与总数；`buildChunksForSession()` 用 `WeakMap` 按「会话对象 + 粒度 + 段落数组」缓存分块结果（3 万字文本每次重建约 2.5 ms），段落数组被整体替换时自动失效，避免播放期间反复重新分句。

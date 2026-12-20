@@ -284,6 +284,9 @@ await test('getBuiltinStatus：无 Translator 时优雅降级', async () => {
 const { createServer } = await import('node:http');
 let gatewayMode = 'tags';
 let gatewayRequests = [];
+let gatewayInflight = 0;
+let gatewayPeak = 0;
+let gatewayRateLimitCalls = 0;
 const gateway = createServer((req, res) => {
   let raw = '';
   req.on('data', (chunk) => { raw += chunk; });
@@ -308,6 +311,34 @@ const gateway = createServer((req, res) => {
       } else {
         send(200, { choices: [{ message: { content: '译:' + user } }] });
       }
+      return;
+    }
+    if (gatewayMode === 'slow') {
+      // 模拟慢模型：用于验证多批次并发与段落对齐。
+      gatewayInflight += 1;
+      gatewayPeak = Math.max(gatewayPeak, gatewayInflight);
+      setTimeout(() => {
+        gatewayInflight -= 1;
+        const segs = [...user.matchAll(/<seg id="(\d+)">([\s\S]*?)<\/seg>/g)];
+        const content = segs.length > 0
+          ? segs.map((m) => `<seg id="${m[1]}">译:${m[2]}</seg>`).join('\n')
+          : '译:' + user;
+        send(200, { choices: [{ message: { content } }] });
+      }, 120);
+      return;
+    }
+    if (gatewayMode === 'rate-limit') {
+      // 第一次请求返回 429，验证自动退避重试。
+      gatewayRateLimitCalls += 1;
+      if (gatewayRateLimitCalls === 1) {
+        send(429, { error: { message: 'rate limited' } });
+        return;
+      }
+      const segs = [...user.matchAll(/<seg id="(\d+)">([\s\S]*?)<\/seg>/g)];
+      const content = segs.length > 0
+        ? segs.map((m) => `<seg id="${m[1]}">译:${m[2]}</seg>`).join('\n')
+        : '译:' + user;
+      send(200, { choices: [{ message: { content } }] });
       return;
     }
     if (gatewayMode === 'plain') {
@@ -361,6 +392,34 @@ await test('OpenAI 兼容：模型拒绝 temperature 时自动去掉参数重试
   assert.equal(gatewayRequests.length, 2);
   assert.equal(gatewayRequests[0].body.temperature, 0.2);
   assert.equal('temperature' in gatewayRequests[1].body, false);
+});
+
+await test('OpenAI 兼容：长文多批次小并发翻译，段落顺序与对齐不变', async () => {
+  gatewayMode = 'slow';
+  gatewayRequests = [];
+  gatewayInflight = 0;
+  gatewayPeak = 0;
+  const texts = Array.from({ length: 14 }, (_, i) => `Paragraph number ${i + 1}`);
+  const progress = [];
+  const result = await translateUnits(texts, {
+    target: 'zh-CN',
+    settings: gatewaySettings(),
+    cache: null,
+    onProgress: (info) => progress.push(info.done)
+  });
+  assert.deepEqual(result.translations, texts.map((text) => '译:' + text));
+  assert.ok(gatewayPeak >= 2, `应当并发执行多个批次，实际峰值 ${gatewayPeak}`);
+  assert.ok(gatewayPeak <= 3, `并发不应超过上限 3，实际峰值 ${gatewayPeak}`);
+  assert.equal(progress[progress.length - 1], texts.length);
+});
+
+await test('OpenAI 兼容：遇到 429 限流自动退避重试一次', async () => {
+  gatewayMode = 'rate-limit';
+  gatewayRequests = [];
+  gatewayRateLimitCalls = 0;
+  const result = await translateUnits(['Rate limited block'], { target: 'zh-CN', settings: gatewaySettings(), cache: null });
+  assert.deepEqual(result.translations, ['译:Rate limited block']);
+  assert.equal(gatewayRequests.length, 2, '应当重试一次');
 });
 
 await test('OpenAI 兼容：401 鉴权失败给出可操作提示', async () => {

@@ -14,7 +14,7 @@ import {
   isAbortError, TranslationError, getRegisteredProviders, engineLabel
 } from '../lib/providers.js';
 import {
-  loadSettings, saveSettings, normalizeSettings, normalizeBridgeUrl, clampRate, toEdgeRate,
+  loadSettings, saveSettings, normalizeSettings, normalizeBridgeUrl, clampRate, toEdgeRate, bridgeAddressSpace,
   AI_PRESETS, DEFAULT_SETTINGS, PROVIDER_OPTIONS,
   loadVoiceCatalog, saveVoiceCatalog, loadTranslationCache, saveTranslationCache,
   clearTranslationCache, CACHE_TTL_MS
@@ -988,19 +988,22 @@ function createBlockElement(block, index, side, text) {
 // ---------------------------------------------------------------------------
 async function probeBridge(url) {
   const base = normalizeBridgeUrl(url);
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 2600);
+  const options = { signal: AbortSignal.timeout(2600), cache: 'no-store' };
+  const addressSpace = bridgeAddressSpace(base);
+  if (addressSpace) options.targetAddressSpace = addressSpace;
   try {
-    const response = await fetch(`${base}/health`, { signal: controller.signal, cache: 'no-store' });
+    const response = await fetch(`${base}/health`, options);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     if (!data || data.ok !== true) throw new Error('服务返回异常');
     return { ok: true, data, url: base };
   } catch (error) {
-    const reason = error && error.name === 'AbortError' ? '连接超时' : error && error.message ? error.message : '无法连接';
+    // AbortSignal.timeout 超时抛的是 TimeoutError；用户主动取消才是 AbortError。
+    const name = error && error.name;
+    const reason = name === 'TimeoutError' || name === 'AbortError'
+      ? '连接超时'
+      : error && error.message ? error.message : '无法连接';
     return { ok: false, error: reason, url: base };
-  } finally {
-    window.clearTimeout(timer);
   }
 }
 
@@ -1066,27 +1069,20 @@ function persistAudioBlob(key, blob, meta = null) {
  */
 /** 真正访问本地语音桥的请求；同一段文本的并发调用会共享这个 Promise（在 fetchAudioBlob 中去重）。 */
 async function requestAudioFromBridge(text, voice, rate, key, persist) {
-  let response = null;
-  let timedOut = false;
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => {
-    timedOut = true;
-    try {
-      controller.abort();
-    } catch (error) {
-      // 忽略
-    }
-  }, 45000);
+  const options = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(45000),
+    body: JSON.stringify({ text, voice, rate: toEdgeRate(rate), pitch: '+0Hz' })
+  };
+  const addressSpace = bridgeAddressSpace(state.settings.bridgeUrl);
+  if (addressSpace) options.targetAddressSpace = addressSpace;
 
+  let response = null;
   try {
-    response = await fetch(`${state.settings.bridgeUrl}/synthesize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({ text, voice, rate: toEdgeRate(rate), pitch: '+0Hz' })
-    });
+    response = await fetch(`${state.settings.bridgeUrl}/synthesize`, options);
   } catch (error) {
-    if (timedOut) {
+    if (error && error.name === 'TimeoutError') {
       const timeoutError = new Error('语音合成超时，请检查网络后重试。');
       timeoutError.code = 'TTS_TIMEOUT';
       throw timeoutError;
@@ -1096,8 +1092,6 @@ async function requestAudioFromBridge(text, voice, rate, key, persist) {
     const networkError = new Error('BRIDGE_OFFLINE');
     networkError.code = 'BRIDGE_OFFLINE';
     throw networkError;
-  } finally {
-    window.clearTimeout(timer);
   }
 
   if (!response.ok) {

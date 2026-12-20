@@ -110,6 +110,21 @@ export function normalizeBridgeUrl(value) {
   }
 }
 
+/**
+ * 请求本地语音桥时声明的目标地址空间。
+ * 只有明确是回环地址（127.0.0.0/8、::1、localhost）时才返回 'loopback'；
+ * 用户把语音桥放到局域网地址时返回 undefined（不声明），避免浏览器因地址空间不匹配而中止请求。
+ */
+export function bridgeAddressSpace(url) {
+  try {
+    const host = new URL(String(url)).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (host === 'localhost' || host === '::1' || /^127\./.test(host)) return 'loopback';
+  } catch (error) {
+    // 解析失败时不声明
+  }
+  return undefined;
+}
+
 export function normalizeSettings(input) {
   const raw = input && typeof input === 'object' ? input : {};
   const openaiRaw = raw.openai && typeof raw.openai === 'object' ? raw.openai : {};
