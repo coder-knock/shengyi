@@ -70,6 +70,8 @@ export const DEFAULT_SETTINGS = {
   autoPregen: true,
   autoVoice: true,
   granularity: 'paragraph',
+  targetLang: '',
+  targetLangPinned: false,
   provider: 'auto',
   openai: { ...DEFAULT_OPENAI },
   customPrompt: '',
@@ -161,6 +163,8 @@ export function normalizeSettings(input) {
     autoPregen: raw.autoPregen !== false,
     autoVoice: raw.autoVoice !== false,
     granularity: raw.granularity === 'sentence' ? 'sentence' : 'paragraph',
+    targetLang: typeof raw.targetLang === 'string' ? raw.targetLang.trim() : '',
+    targetLangPinned: raw.targetLangPinned === true,
     provider,
     openai: {
       presetId,
@@ -196,6 +200,38 @@ export async function saveSettings(settings) {
   const normalized = normalizeSettings(settings);
   await chrome.storage.local.set({ [SETTINGS_KEY]: normalized });
   return normalized;
+}
+
+/**
+ * 把用户在界面上手动选择的语速 / 音色写回默认设置（纯函数，便于测试）。
+ *
+ * 背景：设置里按语言保存了默认语速（languageRates）与默认音色（languageVoices），
+ * 加载新素材或换网站时会用它们覆盖当前值。如果手动调整只写进 settings.rate / settings.voice，
+ * 下一次载入就会退回旧默认值——所以这里同时更新「全局值」和「该语言的默认值」。
+ *
+ * @param {object} settings 当前设置
+ * @param {string} lang 正在朗读的语言（zh / en / ja / ko / fr / de / es）
+ * @param {{rate?: number, voice?: string}} choice 用户手动选择的值
+ * @returns {object} 新的设置对象（不修改入参）
+ */
+export function applyManualSpeechChoice(settings, lang, choice = {}) {
+  const base = settings && typeof settings === 'object' ? settings : {};
+  const next = { ...base };
+  const key = String(lang || '').trim();
+
+  if (choice && choice.rate !== undefined && choice.rate !== null && Number.isFinite(Number(choice.rate))) {
+    const rate = clampRate(choice.rate);
+    next.rate = rate;
+    if (key) next.languageRates = { ...(base.languageRates || {}), [key]: rate };
+  }
+
+  const voice = choice && typeof choice.voice === 'string' ? choice.voice.trim() : '';
+  if (voice) {
+    next.voice = voice;
+    if (key) next.languageVoices = { ...(base.languageVoices || {}), [key]: voice };
+  }
+
+  return next;
 }
 
 export async function loadVoiceCatalog() {

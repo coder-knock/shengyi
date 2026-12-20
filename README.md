@@ -1,4 +1,4 @@
-# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.2
+# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.3
 
 > 扩展内品牌名：**拿客声译（KNOCK · READ & TRANSLATE）**；本文档与代码路径沿用项目名「声译 / shengyi」。
 
@@ -174,6 +174,15 @@ python3 -m pip install -r bridge/requirements.txt
 
 ![缓存管理：查看译文 / 原文预览与语言、引擎后选择删除](docs/cache-translate.png)
 
+### 4.6 设置持久化（换网站 / 换素材不丢）
+
+所有设置都保存在浏览器本地数据库 `chrome.storage.local`（键 `vb_settings`），不随标签页、网站或浏览器重启丢失：
+
+- **手动调整立即落盘**：在朗读条或侧边栏里改的**语速、音色、逐句 / 按段**会立刻写回设置，并且**同时写入该语言的默认语速 / 默认音色**——否则换一篇素材时会被分语言默认值覆盖回旧值。
+- **目标语言**：手动选过目标语言后会被记住（`targetLang` + `targetLangPinned`），之后换网站不再被自动推断覆盖；想恢复自动推断时清空即可（见设置 → 通用）。
+- **设置弹窗保存不会误伤**：弹窗里没有的项（朗读粒度、目标语言）在保存时原样保留。
+- 实测：在 A 站把语速改成 1.40×、音色改成云希、切到逐句，再到 B 站点朗读——朗读条直接是 1.40× / 云希 / 逐句。
+
 ## 5. 翻译引擎与扩展大模型
 
 | 方式 | 是否需要配置 | 特点 |
@@ -265,7 +274,7 @@ python3 -m pip install -r bridge/requirements.txt
 ```text
 shengyi/
 ├── extension/                      # ← 在 chrome://extensions 里加载这一层
-│   ├── manifest.json               # Manifest V3，v1.2.2（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
+│   ├── manifest.json               # Manifest V3，v1.2.3（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
 │   ├── background/
 │   │   ├── service-worker.js       # 工具栏 / 右键菜单 / 消息总线 / alarms 唤醒 / 生命周期清理
 │   │   ├── prefetch.js             # 后台分段预朗诵（批次、单段重试、waiting 自动恢复、保活）
@@ -290,7 +299,7 @@ shengyi/
 │   └── icons/                      # 16 / 48 / 128 PNG
 ├── bridge/                         # Edge TTS 本地语音桥（仅标准库 + edge-tts：自动重试、并发合并、并发上限）
 ├── scripts/                        # start-bridge.command / start-bridge.sh / build-preview.py / package.sh
-├── tests/                          # run-tests.mjs（50 项）/ test_bridge.py（17 项）/ fixtures
+├── tests/                          # run-tests.mjs（52 项）/ test_bridge.py（17 项）/ fixtures
 ├── preview/                        # 本地视觉验收 Mock（模拟预朗诵 / AI / Notion，不随扩展发布）
 ├── docs/
 │   ├── ARCHITECTURE.md             # 架构文档（运行上下文 / 消息协议 / 存储 / 重试状态机 / 英语词卡）
@@ -307,7 +316,7 @@ shengyi/
 本扩展不需要构建，改完文件后在 `chrome://extensions` 点刷新即可。
 
 ```bash
-npm run test:all          # 全部测试：50 项逻辑 + 2 项品牌 + 17 项语音桥
+npm run test:all          # 全部测试：52 项逻辑 + 2 项品牌 + 17 项语音桥
 npm run test              # 仅扩展逻辑与品牌测试
 npm run test:bridge       # 仅语音桥测试
 
@@ -337,7 +346,7 @@ bash scripts/package.sh
   - 英语词卡（预览 Mock，真实 AI / Notion 请求结构）：带入英文段落（289 字，非中文）→ AI 返回 2 个短语 + 3 个单词共 5 张卡（新词 5）；第二次分析基于历史变为「复习 5」；未配置词卡库时提示并自动打开「设置 → Notion」；新建「声译词卡」库后保存 5 张卡成功，请求属性含 15 个字段（词卡 / 类型 / 释义 / 音标 / 词性 / 例句 / AI 解析 / 级别 / 状态 / 来源 / 来源链接 / 首次遇到 / 最近出现 / 出现次数 / 复习检查），正文子块为 `quote, paragraph, bulleted_list_item, heading_3, to_do × 3`；历史更新为「学习中 5」。
   - 缓存管理回归：预览端到端生成 13 条语音与 13 条翻译缓存；语音缓存按音色筛选、搜索「耳朵」得到 2 条、勾选删除 1 条后列表与计数同步减为 12，并提示「已删除 1 条语音缓存」；翻译缓存切换到翻译页签后显示译文 / 原文 / 语言 / 引擎，删除 1 条后设置摘要同步更新；「清空本类全部」进入二次确认并在切页签时自动复位；关闭缓存弹窗后设置弹窗仍保持打开。
   - 既有回归：语音服务检查在线（Edge TTS 7.4.2）；真实播放中英文 Edge TTS、真实 MyMemory 翻译、Notion 模拟保存、设置 4 标签与摘抄弹窗均无控制台错误。
-- **预览 Mock 端到端**：后台分段预朗诵写入真实 IndexedDB；逐句切换、句级高亮、播放/暂停、刷新后「直接播放」与离线直读均通过；`node tests/run-tests.mjs` 50 项、`python3 tests/test_bridge.py` 17 项通过。
+- **预览 Mock 端到端**：后台分段预朗诵写入真实 IndexedDB；逐句切换、句级高亮、播放/暂停、刷新后「直接播放」与离线直读均通过；`node tests/run-tests.mjs` 52 项、`python3 tests/test_bridge.py` 17 项通过。
 - **正文提取**：四个 fixture 与示例文章在真实 Chrome DOM 中全部符合预期。
 - **语音桥**：真实 Edge TTS 单段耗时随网络波动（实测约 1–13 秒），后台预朗诵、预取与并发去重可显著降低等待。
 
@@ -364,4 +373,4 @@ bash scripts/package.sh
 
 ---
 
-声译 v1.2.2 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
+声译 v1.2.3 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。

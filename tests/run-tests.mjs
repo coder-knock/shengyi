@@ -8,7 +8,10 @@ import {
   TranslationError, getBuiltinStatus, TARGET_LANGUAGES, engineLabel
 } from '../extension/lib/providers.js';
 import { buildVoiceGroups, mergeCatalog, previewTextForVoice, getVoice, optionLabel } from '../extension/lib/voices.js';
-import { normalizeSettings, normalizeBridgeUrl, clampRate, toEdgeRate, AI_PRESETS, DEFAULT_SETTINGS, DEFAULT_LANGUAGE_RATES } from '../extension/lib/settings.js';
+import {
+  normalizeSettings, normalizeBridgeUrl, clampRate, toEdgeRate, applyManualSpeechChoice,
+  AI_PRESETS, DEFAULT_SETTINGS, DEFAULT_LANGUAGE_RATES
+} from '../extension/lib/settings.js';
 import { makeAudioStorageKey } from '../extension/lib/audio-cache.js';
 import {
   normalizeNotionId, toRichText, clipTitle, buildExcerptBlocks, notionCheckConnection,
@@ -821,6 +824,48 @@ await test('normalizeSettings：默认值、裁剪与容错', () => {
 });
 
 
+
+await test('设置：手动选择的语速 / 音色同时写入该语言默认值（换网站后不丢）', () => {
+  const base = normalizeSettings({ rate: 1, languageRates: { zh: 1, en: 1 }, voice: 'zh-CN-XiaoxiaoNeural' });
+  const afterRate = applyManualSpeechChoice(base, 'zh', { rate: 1.4 });
+  assert.equal(afterRate.rate, 1.4);
+  assert.equal(afterRate.languageRates.zh, 1.4);
+  assert.equal(afterRate.languageRates.en, 1, '不应影响其它语言');
+  assert.equal(base.rate, 1, '不修改入参');
+  assert.equal(base.languageRates.zh, 1);
+
+  const afterVoice = applyManualSpeechChoice(base, 'en', { voice: 'en-US-AndrewNeural' });
+  assert.equal(afterVoice.voice, 'en-US-AndrewNeural');
+  assert.equal(afterVoice.languageVoices.en, 'en-US-AndrewNeural');
+  assert.equal(afterVoice.languageVoices.zh, base.languageVoices.zh, '不应影响其它语言');
+
+  // 同时给语速与音色
+  const both = applyManualSpeechChoice(base, 'ja', { rate: 0.8, voice: 'ja-JP-NanamiNeural' });
+  assert.equal(both.rate, 0.8);
+  assert.equal(both.languageRates.ja, 0.8);
+  assert.equal(both.languageVoices.ja, 'ja-JP-NanamiNeural');
+
+  // 空选择与非法值不应污染设置
+  const untouched = applyManualSpeechChoice(base, 'zh', {});
+  assert.equal(untouched.rate, base.rate);
+  assert.deepEqual(untouched.languageRates, base.languageRates);
+  const noLang = applyManualSpeechChoice(base, '', { rate: 1.2 });
+  assert.equal(noLang.rate, 1.2);
+  assert.deepEqual(noLang.languageRates, base.languageRates, '没有语言时不写分语言默认值');
+});
+
+await test('设置：目标语言与固定标记可持久化并原样读回', () => {
+  const defaults = normalizeSettings({});
+  assert.equal(defaults.targetLang, '');
+  assert.equal(defaults.targetLangPinned, false);
+  const saved = normalizeSettings({ targetLang: 'ja', targetLangPinned: true, granularity: 'sentence' });
+  assert.equal(saved.targetLang, 'ja');
+  assert.equal(saved.targetLangPinned, true);
+  assert.equal(saved.granularity, 'sentence');
+  // 未固定时不应因为残留值而误用
+  const loose = normalizeSettings({ targetLang: 'ja' });
+  assert.equal(loose.targetLangPinned, false);
+});
 
 console.log('\n[prefetch.js]');
 await test('预朗诵重试策略：可重试错误与退避时间', () => {

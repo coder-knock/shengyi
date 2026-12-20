@@ -5,7 +5,7 @@
 import {
   buildReadingChunks, normalizeBlocks, detectLang, blocksToText, shortHash, clip
 } from '../lib/text.js';
-import { loadSettings, clampRate, toEdgeRate, VOICE_CATALOG_KEY } from '../lib/settings.js';
+import { loadSettings, saveSettings, applyManualSpeechChoice, clampRate, toEdgeRate, VOICE_CATALOG_KEY } from '../lib/settings.js';
 import {
   CURATED_VOICES, mergeCatalog, optionLabel, DEFAULT_VOICE_ZH, DEFAULT_VOICE_EN
 } from '../lib/voices.js';
@@ -611,6 +611,8 @@ async function dispatchPlayerOp(op, payload = {}) {
     if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
     await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'setRate', rate: nextRate });
     const settings = await loadSettings();
+    // 朗读条里的调整写回默认设置（含该语言默认值），换网站后不会丢
+    saveSettings(applyManualSpeechChoice(settings, session.lang, { rate: nextRate })).catch(() => {});
     if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
     return { ok: true };
   }
@@ -624,6 +626,7 @@ async function dispatchPlayerOp(op, payload = {}) {
     if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
     await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'setVoice', voice: nextVoice });
     const settings = await loadSettings();
+    saveSettings(applyManualSpeechChoice(settings, session.lang, { voice: nextVoice })).catch(() => {});
     if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
     return { ok: true };
   }
@@ -653,6 +656,8 @@ async function dispatchPlayerOp(op, payload = {}) {
       granularity: next
     });
     const settings = await loadSettings();
+    // 朗读条上的「逐句 / 按段」同样持久化，换网站后保持
+    saveSettings({ ...settings, granularity: next }).catch(() => {});
     if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
     return { ok: true };
   }

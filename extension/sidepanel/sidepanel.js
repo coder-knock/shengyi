@@ -15,6 +15,7 @@ import {
 } from '../lib/providers.js';
 import {
   loadSettings, saveSettings, normalizeSettings, normalizeBridgeUrl, clampRate, toEdgeRate, bridgeAddressSpace,
+  applyManualSpeechChoice,
   AI_PRESETS, DEFAULT_SETTINGS, PROVIDER_OPTIONS,
   loadVoiceCatalog, saveVoiceCatalog, loadTranslationCache, saveTranslationCache,
   clearTranslationCache, CACHE_TTL_MS
@@ -1873,8 +1874,8 @@ async function onVoiceChange() {
   if (state.previewPlaying) stopPreview({ resume: false });
   state.voice = nextVoice;
   updateReaderStatus();
-  // 记住手动选择（关闭自动切换后，下次打开沿用这个音色）
-  state.settings.voice = nextVoice;
+  // 记住手动选择：同时写入全局音色与该语言的默认音色，换网站后仍然生效
+  state.settings = applyManualSpeechChoice(state.settings, currentSpeechLang(), { voice: nextVoice });
   saveSettings(state.settings).catch(() => {});
   scheduleAutoPrefetch();
 
@@ -1902,7 +1903,8 @@ function onRateInput() {
 async function onRateChange() {
   const nextRate = clampRate(refs.rateSlider.value);
   const changed = Math.abs(nextRate - state.settings.rate) > 1e-9;
-  state.settings.rate = nextRate;
+  // 手动调整同时写入「该语言的默认语速」，否则换网站 / 换素材后会被分语言默认值覆盖
+  state.settings = applyManualSpeechChoice(state.settings, currentSpeechLang(), { rate: nextRate });
   updateRateUI();
   updatePlayerUI();
   if (!changed) return;
@@ -2318,7 +2320,8 @@ function setMaterial(material, { source, autoPlay = false } = {}) {
   state.translateError = null;
   state.readSide = 'source';
   state.sourceLangFilter = initialSourceLangFilter(material);
-  state.target = autoTargetForSource(getSourceSpeechLang());
+  const pinnedTarget = state.settings.targetLangPinned && state.settings.targetLang;
+  state.target = pinnedTarget || autoTargetForSource(getSourceSpeechLang());
   state.emptyInfo = null;
   state.prefetchSuppressedSignature = '';
   state.prefetchJob = null;
@@ -3141,6 +3144,10 @@ async function saveSettingsFromForm() {
     autoRateByLanguage: refs.settingAutoRate.checked,
     autoPregen: refs.settingAutoPregen.checked,
     autoVoice: refs.settingAutoVoice.checked,
+    // 这几项不在设置弹窗里编辑，但必须原样保留，否则保存设置会把它们重置成默认值
+    granularity: state.settings.granularity,
+    targetLang: state.settings.targetLang,
+    targetLangPinned: state.settings.targetLangPinned,
     customPrompt: refs.aiCustomPrompt.value,
     autoExtract: refs.settingAutoExtract.checked,
     autoReadTranslation: refs.settingAutoReadTranslation.checked,
@@ -3236,6 +3243,10 @@ async function onTargetChange() {
   const nextTarget = refs.targetLang.value;
   if (!nextTarget || nextTarget === state.target) return;
   state.target = nextTarget;
+  // 用户手动选过目标语言：记到设置里，换网站后不再被自动推断覆盖
+  state.settings.targetLang = nextTarget;
+  state.settings.targetLangPinned = true;
+  saveSettings(state.settings).catch(() => {});
   state.translateError = null;
   if (!state.material) return;
 
@@ -5133,6 +5144,9 @@ async function init() {
     state.settings = await loadSettings();
   } catch (error) {
     state.settings = normalizeSettings({});
+  }
+  if (state.settings.targetLangPinned && state.settings.targetLang) {
+    state.target = state.settings.targetLang;
   }
 
   state.voice = state.settings.autoVoice ? state.settings.voiceZh : state.settings.voice || state.settings.voiceZh;

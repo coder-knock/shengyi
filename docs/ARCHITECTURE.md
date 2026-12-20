@@ -1,4 +1,4 @@
-# 声译 v1.2.2 · 架构文档
+# 声译 v1.2.3 · 架构文档
 
 > 本文档与 `docs/diagrams/shengyi-architecture.drawio` 保持同步。图中所有架构图均由 draw.io 绘制并导出为 PNG（非文本图）；修改图后请重新导出并覆盖 `docs/diagrams/*.png`。
 
@@ -118,7 +118,7 @@
 
 | 存储 | 键 / 库 | 内容 | 读写方 |
 | --- | --- | --- | --- |
-| `chrome.storage.local` | `vb_settings` | 设置（分语言音色 / 语速、autoPregen、granularity、AI、Notion、翻译缓存上限等） | Sidepanel / SW / 设置窗口 |
+| `chrome.storage.local` | `vb_settings` | 设置（分语言音色 / 语速、autoPregen、granularity、targetLang / targetLangPinned、AI、Notion 等） | Sidepanel / SW / 设置窗口 |
 |  | `vb_translation_cache` | `{ key: { v, t, source?, target?, targetLabel?, engine?, engineLabel? } }`，最多 400 条 / 14 天 | Sidepanel |
 |  | `vb_voice_catalog` | `{ fetchedAt, voices }` 在线音色缓存 | Sidepanel / SW |
 |  | `vb_english_history` | `{ version, words: { key: { text, kind, meaning, level, status, firstSeenAt, lastSeenAt, seenCount, cardCount, lastSource } }, updatedAt }` 最多 600 条 | Sidepanel / 英语词卡 |
@@ -127,6 +127,8 @@
 |  | `vbPrefetchItems` | 预朗诵片段列表 `{ id, items }`，仅在创建任务时写一次 | SW |
 |  | `vbPageSession` | 原文朗读会话（blocks、granularity、voice、rate、currentIndex…） | SW |
 | IndexedDB | `shengyi-audio-v1` / `audio` | `key → { blob, bytes, savedAt, text?, voice?, rateToken? }` | SW / Offscreen / Sidepanel |
+
+**设置持久化**：界面上的手动调整（语速 / 音色 / 逐句 / 目标语言）都会立即写回 `vb_settings`；语速与音色通过纯函数 `applyManualSpeechChoice()` 同时写入全局值与该语言的默认值（`languageRates[lang]` / `languageVoices[lang]`），避免加载新素材或换网站时被分语言默认值覆盖；目标语言用 `targetLang` + `targetLangPinned` 记住用户的选择。
 
 **语音缓存键**：`makeAudioStorageKey(text, voice, toEdgeRate(rate)) = 音色 | 语速百分比 | 文本长度 | 文本双哈希`，避免不同音色 / 语速 / 文本误用。
 
