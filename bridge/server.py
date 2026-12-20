@@ -16,6 +16,8 @@ import hashlib
 import json
 import os
 import re
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -69,6 +71,193 @@ _SYNTH_SEMAPHORE = threading.Semaphore(MAX_CONCURRENT_SYNTH)
 _INFLIGHT: "Dict[str, threading.Event]" = {}
 _INFLIGHT_LOCK = threading.Lock()
 _INFLIGHT_RESULTS: "Dict[str, Tuple[Optional[bytes], Optional[BaseException]]]" = {}
+
+# ---------------------------------------------------------------------------
+# 代理
+# ---------------------------------------------------------------------------
+# Edge 朗读服务走的是 wss:// 长连接。国内网络直连经常被重置，必须经过系统代理
+# （macOS 的 HTTP/HTTPS/SOCKS 代理通常指向 Clash / Surge 等本地客户端）。
+#
+# 关键点：不能只看「代理配置里写了什么」就认定能用。有的代理只放行普通 HTTP，
+# 转发 WebSocket 时会被中断。因此这里收集一批候选代理，逐个做真实合成探测，
+# 选第一个真正能拿到音频字节的。
+PROXY: Optional[str] = None
+_PROXY_RESOLVED = False
+
+
+def _normalize_proxy(value: str) -> str:
+    value = value.strip()
+    if not value.startswith(("http://", "https://", "socks5://", "socks5h://")):
+        value = "http://" + value
+    return value
+
+
+def _env_proxy_candidates() -> list:
+    """从环境变量收集候选代理。
+
+    SHENGYI_TTS_PROXY 永远是最高优先级；通用代理环境变量放在系统代理之后
+    （见 _probe_candidates 的顺序说明），避免被容器/沙箱注入的变量带偏。
+    """
+    out = []
+    explicit = (os.environ.get("SHENGYI_TTS_PROXY") or "").strip()
+    if explicit and explicit.lower() not in ("0", "false", "off", "none", "direct"):
+        out.append(_normalize_proxy(explicit))
+    return out
+
+
+def _generic_env_proxy_candidates() -> list:
+    """通用代理环境变量（HTTP_PROXY / HTTPS_PROXY 等）。"""
+    out = []
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        value = (os.environ.get(name) or "").strip()
+        if value and value.lower() not in ("0", "false", "off", "none", "direct"):
+            out.append(_normalize_proxy(value))
+    return out
+
+
+def _scutil_proxy_candidates() -> list:
+    """从 macOS 系统代理设置收集候选（scutil --proxy）。"""
+    if sys.platform != "darwin":
+        return []
+    out = []
+    try:
+        out_text = subprocess.run(
+            ["scutil", "--proxy"], capture_output=True, text=True, timeout=3
+        ).stdout
+    except Exception:
+        return []
+    if not out_text:
+        return []
+
+    http_host = http_port = ""
+    https_host = https_port = ""
+    socks_host = socks_port = ""
+    for line in out_text.splitlines():
+        line = line.strip()
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if not value:
+            continue
+        if key == "HTTPProxy":
+            http_host = value
+        elif key == "HTTPPort":
+            http_port = value
+        elif key == "HTTPSProxy":
+            https_host = value
+        elif key == "HTTPSPort":
+            https_port = value
+        elif key == "SOCKSProxy":
+            socks_host = value
+        elif key == "SOCKSPort":
+            socks_port = value
+
+    if https_host and https_port:
+        out.append("http://{}:{}".format(https_host, https_port))
+    if http_host and http_port:
+        out.append("http://{}:{}".format(http_host, http_port))
+    if socks_host and socks_port:
+        out.append("socks5://{}:{}".format(socks_host, socks_port))
+    return out
+
+
+def _common_port_candidates() -> list:
+    """常见本地代理端口兜底（Clash / Surge / V2Ray / shadowsocks 默认值）。"""
+    out = []
+    for port in (7890, 7897, 1087, 1080, 10809, 10808, 8080, 6152, 6153, 8888, 29290):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                out.append("http://127.0.0.1:{}".format(port))
+        except OSError:
+            continue
+    return out
+
+
+def _probe_candidates() -> list:
+    """收集所有候选代理，去重后返回（不含直连）。
+
+    顺序：显式环境变量 -> macOS 系统代理 -> 通用代理环境变量 -> 常见本地端口。
+    系统代理排在通用环境变量之前，因为 Clash / Surge 的「系统代理」开关才是
+    浏览器实际走的路径，也最可能是真正能转发长连接的通道。
+    """
+    out = []
+    seen = set()
+    groups = [
+        _env_proxy_candidates(),
+        _scutil_proxy_candidates(),
+        _generic_env_proxy_candidates(),
+        _common_port_candidates(),
+    ]
+    for group in groups:
+        for candidate in group:
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            out.append(candidate)
+    return out
+
+
+def _proxy_works(proxy: Optional[str]) -> bool:
+    """实测该代理能否真正完成一次语音合成。
+
+    不能只看握手：有的代理能完成 TLS + WebSocket 升级（服务端返回 403），
+    却会在后续数据帧上把连接掐断。只有真正拿到音频字节才算可用。
+    """
+    import asyncio as _asyncio
+
+    async def _probe() -> bool:
+        try:
+            # 文本很短，把流消费完，让 edge_tts 正常收尾关闭 session。
+            communicate = edge_tts.Communicate("a", "zh-CN-XiaoxiaoNeural", proxy=proxy)
+            got_audio = False
+            async for chunk in communicate.stream():
+                if chunk.get("type") == "audio" and chunk.get("data"):
+                    got_audio = True
+            return got_audio
+        except Exception:
+            return False
+
+    try:
+        return _asyncio.run(_probe())
+    except Exception:
+        return False
+
+
+def resolve_proxy() -> Optional[str]:
+    """返回本次进程使用的代理地址，None 表示直连。结果只探测一次并缓存。"""
+    global PROXY, _PROXY_RESOLVED
+    if not _PROXY_RESOLVED:
+        chosen = None
+        for candidate in _probe_candidates():
+            if _proxy_works(candidate):
+                chosen = candidate
+                break
+        PROXY = chosen
+        _PROXY_RESOLVED = True
+        if VERBOSE:
+            sys.stderr.write(
+                "[proxy] 使用代理：{}\n".format(chosen) if chosen else "[proxy] 未找到可用代理，尝试直连\n"
+            )
+    return PROXY
+
+
+def set_proxy(value: Optional[str]) -> None:
+    """显式设置代理（--proxy / 环境变量），覆盖自动探测结果。
+
+    传入 none / off / direct / 直连 表示强制直连。
+    """
+    global PROXY, _PROXY_RESOLVED
+    if value:
+        value = value.strip()
+        if value.lower() in ("none", "off", "direct", "直连", "0", "false"):
+            value = None
+        elif not value.startswith(("http://", "https://", "socks5://", "socks5h://")):
+            value = "http://" + value
+    PROXY = value or None
+    _PROXY_RESOLVED = True
+
 
 # 仅作为音色列表接口暂时不可用时的兜底，不参与合成。
 FALLBACK_VOICES = [
@@ -138,7 +327,7 @@ class VoiceCache:
             if not refresh and self._data is not None and time.time() - self._data[0] < self._ttl:
                 return list(self._data[1]), False
         try:
-            raw = asyncio.run(_with_timeout(edge_tts.list_voices(), 25))
+            raw = asyncio.run(_with_timeout(edge_tts.list_voices(proxy=resolve_proxy()), 25))
             voices = []
             for item in raw:
                 voices.append(
@@ -181,7 +370,7 @@ async def _with_timeout(coro: Any, seconds: float) -> Any:
 
 
 async def _synthesize_async(text: str, voice: str, rate: str, pitch: str) -> bytes:
-    communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+    communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, proxy=resolve_proxy())
     buffer = bytearray()
     async for chunk in communicate.stream():
         if chunk.get("type") == "audio" and chunk.get("data"):
@@ -553,6 +742,7 @@ def print_banner(host: str, port: int) -> None:
     print("  ------------------------------------------------")
     print("  地址    http://{}:{}".format(host, port))
     print("  依赖    edge-tts {}".format(_EDGE_TTS_VERSION))
+    print("  代理    {}".format(PROXY or "直连"))
     print("  范围    仅监听本机，供「声译」Chrome 扩展调用")
     print("  停止    按 Ctrl+C")
     print("  保持此窗口开启，回到 Chrome 侧边栏即可开始朗读。")
@@ -565,6 +755,11 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--host", default=DEFAULT_HOST, help="监听地址（默认 127.0.0.1，不建议修改）")
     parser.add_argument("--port", type=int, default=int(os.environ.get("SHENGYI_TTS_PORT", DEFAULT_PORT)), help="监听端口（默认 8765）")
     parser.add_argument("--verbose", action="store_true", help="输出每次合成与请求日志")
+    parser.add_argument(
+        "--proxy",
+        default=None,
+        help="合成用代理，如 http://127.0.0.1:7890；默认自动探测系统代理，直连可传 none",
+    )
     parser.add_argument("--version", action="store_true", help="打印版本后退出")
     args = parser.parse_args(argv)
 
@@ -574,6 +769,14 @@ def main(argv: Optional[list] = None) -> int:
 
     VERBOSE = bool(args.verbose)
     PORT = args.port
+
+    # 代理：--proxy none 表示强制直连；--proxy <地址> 表示指定；未给则自动探测。
+    if args.proxy is not None and args.proxy.strip().lower() in ("none", "off", "direct", "直连"):
+        set_proxy(None)
+    elif args.proxy:
+        set_proxy(args.proxy)
+    else:
+        resolve_proxy()
     if args.host not in ("127.0.0.1", "localhost"):
         sys.stderr.write("[声译] 为安全起见，只允许监听 127.0.0.1 或 localhost。\n")
         return 2

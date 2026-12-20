@@ -29,7 +29,36 @@
 python3 -m pip install -r bridge/requirements.txt
 ```
 
+> 若报 `缺少依赖 edge-tts`，多半是 `python3` 指向的解释器与装依赖的那个不是同一个。
+> 用下面这行确认到底哪个解释器装了 `edge-tts`：
+>
+> ```bash
+> for p in "$(command -v python3)" /opt/homebrew/bin/python3 /usr/bin/python3; do
+>   "$p" -c "import edge_tts" 2>/dev/null && echo "OK: $p"
+> done
+> ```
+>
+> 对命中的那个解释器装依赖即可（Homebrew 的 Python 受 PEP 668 保护，需加 `--user --break-system-packages`）：
+>
+> ```bash
+> /opt/homebrew/bin/python3 -m pip install --user --break-system-packages -r bridge/requirements.txt
+> ```
+
 启动成功后会看到 `声译 · Edge TTS 语音桥` 横幅，侧边栏顶部状态变为「语音服务在线」。
+
+**关于代理**：Edge 朗读服务走的是 `wss://` 长连接，国内网络直连常被重置。语音桥启动时会
+自动探测可用代理（macOS 系统代理 → 通用代理环境变量 → Clash/Surge 常见端口），
+逐个做真实合成验证，选第一个真正能用的，并在横幅的「代理」一行显示。
+也可手动指定：
+
+```bash
+python3 bridge/server.py --proxy http://127.0.0.1:7890   # 指定代理
+python3 bridge/server.py --proxy none                     # 强制直连
+SHENGYI_TTS_PROXY=http://127.0.0.1:7890 python3 bridge/server.py   # 环境变量指定
+```
+
+若横幅显示「代理 直连」但合成报错，多半是代理软件没开「系统代理」开关，或端口不对，
+用 `--proxy` 手动指定实际端口即可。
 
 ### 1.2 加载扩展
 
@@ -369,7 +398,7 @@ bash scripts/package.sh
 ## 11. 参考
 
 - 正文提取的可见性判断与「点击工具栏图标优先读选区」交互，参考了用户提供的 `读译侧栏-Chrome插件-v0.3-修复版`：`innerText` + `getClientRects` + 计算样式判断可见性、语义容器优先、`innerText` 兜底。原项目未包含在本仓库，仅借鉴思路并重写实现。
-- 项目内文档：[架构文档](docs/ARCHITECTURE.md)（图中所有架构图均由 draw.io 绘制，源文件 `docs/diagrams/shengyi-architecture.drawio`）· [英语学习方法与 Notion 词卡](docs/ENGLISH_LEARNING.md)。
+- 项目内文档：[架构文档](docs/ARCHITECTURE.md)（图中所有架构图均由 draw.io 绘制，源文件 `docs/diagrams/shengyi-architecture.drawio`）· [主页部署手册](docs/DEPLOY.md)· [英语学习方法与 Notion 词卡](docs/ENGLISH_LEARNING.md)。
 - 浏览器能力：[Chrome Side Panel API](https://developer.chrome.com/docs/extensions/reference/api/sidePanel) · [Chrome Offscreen API](https://developer.chrome.com/docs/extensions/reference/api/offscreen) · [Chrome Alarms API](https://developer.chrome.com/docs/extensions/reference/api/alarms) · [CSS Custom Highlight API](https://developer.mozilla.org/docs/Web/API/CSS_Custom_Highlight_API) · [Chrome Translator API](https://developer.chrome.com/docs/ai/translator-api)。
 - 服务与学习法来源：[edge-tts](https://github.com/rany2/edge-tts) · [Notion API](https://developers.notion.com/reference/intro) · [Edgepedia: Spacing effect](https://www.edgepedia.org/spacing-effect) · [Lexpad: Sentence mining](https://lexpad.app/guides/sentence-mining) · [Zettelkasten 入门](https://zettelkasten.de/introduction/) · [Notion Cornell Notes 模板](https://www.notion.com/da/templates/cornell-notes-2026)；完整列表见 `docs/ENGLISH_LEARNING.md`。
 
