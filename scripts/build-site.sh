@@ -33,9 +33,17 @@ cp "dist/shengyi-extension-$VERSION.zip" "site/download/"
 cp "dist/shengyi-complete-$VERSION.zip" "site/download/"
 ok "下载包就绪（v$VERSION）"
 
-log "3) 校验产物"
+log "3) 生成文档站"
+if [ -f scripts/build-docs.mjs ]; then
+  node scripts/build-docs.mjs || die "文档站生成失败"
+else
+  echo "   (跳过：未找到 scripts/build-docs.mjs)"
+fi
+
+log "4) 校验产物"
 [ -f site/index.html ] || die "缺少 site/index.html"
 [ -f site/llms.txt ] || die "缺少 site/llms.txt"
+[ -f site/docs/home.html ] || die "缺少 site/docs/home.html（文档站未生成）"
 grep -q "shengyi-extension-$VERSION.zip" site/index.html || die "首页没有指向当前版本的扩展包（v$VERSION），请先更新 site/index.html"
 grep -q "shengyi-complete-$VERSION.zip" site/index.html || die "首页没有指向当前版本的完整包（v$VERSION），请先更新 site/index.html"
 ok "首页链接与当前版本一致（v$VERSION）"
