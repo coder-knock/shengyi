@@ -1,4 +1,4 @@
-# 声译 v1.2.4 · 架构文档
+# 声译 v1.2.5 · 架构文档
 
 > 本文档与 `docs/diagrams/shengyi-architecture.drawio` 保持同步。图中所有架构图均由 draw.io 绘制并导出为 PNG（非文本图）；修改图后请重新导出并覆盖 `docs/diagrams/*.png`。
 
@@ -56,7 +56,7 @@
 - 选段起播有两条路径：
   1. **段落前的播放小图标**：`content/page-reader.js` 维护一个独立的 Shadow DOM 覆盖层（`#shengyi-block-icons`），为每个能在页面上定位的段落生成一个圆形播放键；用段落首行 `Range` 的矩形按文档坐标绝对定位，滚动 / 缩放时用 `requestAnimationFrame` 节流重算，离视口较远的段落先隐藏。点击发送 `VB_PAGE_REQUEST { action:'player', op:'startFromBlock', blockIndex }`；当前朗读中的段落标记为 `is-current`（声波图标）。
   2. 原文任意段落点击：`onReaderPageClick` 用 `caretRangeFromPoint` 把点击位置换算成紧凑字符位置 → 对应 `blockIndex` → 同样调用 `startFromBlock`。
-- **默认从可见段落起播**：`startInlineReading()` 在 `VB_PAGE_INIT` 之后向标注层查询 `VB_PAGE_QUERY { action:'firstVisibleBlock' }`（标注层返回视口内最靠前的 `blockIndex`），再换算成片段下标作为 `startIndex`；读选区时固定从第 1 段开始。
+- **默认从可见段落起播**：`startInlineReading()` 先发 `VB_PAGE_INIT { deferState: true }`（标注层建好段落映射但不应用状态，避免页面先被滚动到第 1 段），再查询 `VB_PAGE_QUERY { action:'firstVisibleBlock' }`，把返回的 `blockIndex` 换算成片段下标作为 `startIndex`。标注层用段落整体范围（`blockFullRect`）判断：取视口里最靠上、且开头就在视口内的段落；只在顶部露出尾巴的上一段跳过；读选区时固定从第 1 段开始。
 - Service Worker 的 `dispatchPlayerOp('startFromBlock')` 找到该段第一个片段（逐句模式即第一句），更新 `session.currentIndex`，让 Offscreen `seek` 并自动播放，同时把后续 4 段加入后台预朗诵 `urgent` 队列。
 - `onReaderPageClick` 会跳过链接、按钮、表单、可编辑区域，并忽略拖选（pointerdown 与 click 位移 > 6px）和双击，避免干扰页面正常交互。
 

@@ -939,19 +939,48 @@
     window.setTimeout(positionBlockIcons, 1600);
   }
 
-  /** 当前视口里最靠前的段落下标；没有段落落在视口内时返回视口下方第一个段落。 */
+  /** 段落整体在视口中的范围（合并该段所有行），用于判断「用户正在看哪一段」。 */
+  function blockFullRect(index) {
+    const block = blockRanges[index];
+    if (!block || !textMap) return null;
+    const startIdx = block.start;
+    const endIdx = block.end - 1;
+    if (endIdx < startIdx || !textMap.nodes[startIdx] || !textMap.nodes[endIdx]) return null;
+    try {
+      const range = document.createRange();
+      range.setStart(textMap.nodes[startIdx], textMap.offsets[startIdx]);
+      range.setEnd(textMap.nodes[endIdx], textMap.offsets[endIdx] + 1);
+      const rect = range.getBoundingClientRect();
+      if (!rect || (!rect.width && !rect.height)) return null;
+      return rect;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /**
+   * 用户「正在看」的段落下标：取视口里最靠上的、真正露出内容的段落。
+   * - 用段落整体范围判断，长段落首行已滚出视口时仍然算它；
+   * - 顶部只露出一条边（可见高度不足 MIN_VISIBLE）时跳过，避免选到已经读过的上一段；
+   * - 视口里没有任何段落时，退回视口下方第一个段落。
+   */
+  const MIN_VISIBLE = 40;
+
   function firstVisibleBlockIndex() {
     if (!active || !blockRanges.length) return null;
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 800;
     let fallback = null;
     for (let i = 0; i < blockRanges.length; i += 1) {
-      const rect = blockFirstLineRect(i);
+      const rect = blockFullRect(i);
       if (!rect) continue;
-      if (rect.bottom > 0 && rect.top < viewportHeight) return i;
       if (rect.top >= viewportHeight) {
-        fallback = i;
-        break;
+        if (fallback === null) fallback = i;
+        continue;
       }
+      if (rect.bottom <= 0) continue;
+      // 段落的开头就在视口里 → 就是它；只有尾巴在顶部露出一条边 → 视为已经读过，继续找下一段
+      const visible = Math.min(rect.bottom, viewportHeight) - Math.max(rect.top, 0);
+      if (rect.top >= 0 || visible >= MIN_VISIBLE) return i;
     }
     return fallback;
   }
@@ -1062,7 +1091,11 @@
     currentRange = null;
     readRanges = [];
     lastHighlightKey = '';
-    if (message.state) {
+    if (message.deferState) {
+      // 起始段落由 Service Worker 决定（默认从视口内正在展示的段落起播）：
+      // 此时先不应用任何状态，否则页面会被滚动到第 1 段，之后的「可见段落」查询就失效了。
+      pendingState = null;
+    } else if (message.state) {
       applyState(message.state);
     } else if (pendingState) {
       const queued = pendingState;

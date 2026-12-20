@@ -491,7 +491,9 @@ export async function startInlineReading(tab, { preferSelection = true } = {}) {
     sessionId: session.id,
     material: { title, url, site, source: session.source, lang, blocks: capped.blocks, truncated },
     settings: { granularity, autoPregen: settings.autoPregen },
-    voices: voiceOptions
+    voices: voiceOptions,
+    // 先让标注层建好段落映射但不要应用状态（否则会滚动到第 1 段），起始段落由下面查询决定
+    deferState: true
   });
 
   // 默认从「当前视口里正在展示的段落」开始朗读，而不是永远从第一段开始。
