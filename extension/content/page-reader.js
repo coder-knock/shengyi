@@ -10,6 +10,8 @@
   globalThis[INSTALL_FLAG] = true;
 
   const HOST_ID = 'shengyi-page-reader';
+  const ICON_HOST_ID = 'shengyi-block-icons';
+  const ICON_SIZE = 22;
   const MAX_READ_RANGES = 160;
   const RATE_OPTIONS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.5, 1.75, 2];
 
@@ -159,21 +161,6 @@
     }
     .spr-ghost[aria-expanded="true"] { background: rgba(0, 212, 255, 0.14); border-color: rgba(0, 212, 255, 0.36); color: #eafaff; }
     .spr-hint { margin: 0 0 6px; color: #7f9aad; font-size: 10.5px; line-height: 1.45; }
-    .spr-picker { margin-top: 2px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.09); }
-    .spr-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; color: #9fb8c9; font-size: 11.5px; }
-    .spr-picker-list { display: flex; flex-direction: column; gap: 4px; max-block-size: 168px; overflow-y: auto; padding-inline-end: 2px; overscroll-behavior: contain; }
-    .spr-pick-item {
-      display: flex; align-items: flex-start; gap: 8px; inline-size: 100%; padding: 7px 9px; text-align: left;
-      border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 9px; background: rgba(255, 255, 255, 0.03);
-      color: #dcecf7; font-size: 12px; line-height: 1.5; cursor: pointer;
-      transition: background-color 0.14s ease, border-color 0.14s ease;
-    }
-    .spr-pick-item:hover { border-color: rgba(0, 212, 255, 0.3); background: rgba(0, 212, 255, 0.08); }
-    .spr-pick-item.is-current { border-color: rgba(0, 212, 255, 0.46); background: rgba(0, 212, 255, 0.12); color: #f2fbff; }
-    .spr-pick-no { flex: none; min-inline-size: 20px; color: #6ee7ff; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; }
-    .spr-pick-text { min-inline-size: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .spr-picker-close { inline-size: 26px; block-size: 26px; }
-    .spr-picker-close svg { inline-size: 14px; block-size: 14px; }
     .spr-wrap.is-min { width: auto; max-width: min(560px, calc(100vw - 24px)); }
     .spr-wrap.is-min .spr-card { padding: 8px 9px 8px 14px; border-radius: 999px; }
     .spr-wrap.is-min .spr-body, .spr-wrap.is-min .spr-doc, .spr-wrap.is-min .spr-prefetch { display: none; }
@@ -195,7 +182,6 @@
       .spr-field { flex: 1 1 0; min-width: 0; }
       .spr-field select, .spr-voice-field select { inline-size: 100%; max-inline-size: none; }
       .spr-seg { margin-inline-start: auto; }
-      .spr-picker-list { max-block-size: 138px; }
     }
     @media (prefers-reduced-motion: reduce) {
       .spr-bars i, .spr-play, .spr-range::-webkit-slider-thumb { animation: none !important; transition: none !important; }
@@ -207,6 +193,31 @@
   const ICON_NEXT = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 5.5a1 1 0 0 1 1 1v11a1 1 0 1 1-2 0v-11a1 1 0 0 1 1-1ZM7.55 6.62a1 1 0 0 1 1.1.02l6.9 4.6a1 1 0 0 1 0 1.66l-6.9 4.6A1 1 0 0 1 7 16.66V7.42a1 1 0 0 1 .55-.8Z"/></svg>';
   const ICON_CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg>';
   const ICON_CLOSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  const ICON_PLAY_SMALL = '<svg class="sbi-i-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.3a1 1 0 0 1 1.53-.85l9.4 6.7a1 1 0 0 1 0 1.7l-9.4 6.7A1 1 0 0 1 8 18.7V5.3Z"/></svg>';
+  const ICON_BARS_SMALL = '<svg class="sbi-i-bars" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="9" width="3.4" height="10" rx="1.2"/><rect x="10.3" y="5" width="3.4" height="14" rx="1.2"/><rect x="15.6" y="11" width="3.4" height="8" rx="1.2"/></svg>';
+
+  // 段落前的播放小图标：独立 Shadow DOM 覆盖层，按文档坐标绝对定位，不修改网页正文 DOM
+  const ICON_CSS = [
+    ':host { all: initial; }',
+    '*, *::before, *::after { box-sizing: border-box; }',
+    '.sbi-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483646; pointer-events: none; }',
+    '.sbi-btn {',
+    '  position: absolute; top: 0; left: 0; width: 22px; height: 22px; padding: 0; margin: 0;',
+    '  display: inline-flex; align-items: center; justify-content: center;',
+    '  border: 1px solid rgba(0, 212, 255, 0.42); border-radius: 50%;',
+    '  background: rgba(8, 22, 36, 0.78); color: #8be8ff;',
+    '  opacity: 0.34; cursor: pointer; pointer-events: auto; will-change: transform;',
+    '  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;',
+    '}',
+    '.sbi-btn svg { width: 12px; height: 12px; display: block; }',
+    '.sbi-btn .sbi-i-bars { display: none; }',
+    '.sbi-btn:hover, .sbi-btn:focus-visible { opacity: 1; background: #00d4ff; color: #02131f; border-color: #00d4ff; }',
+    '.sbi-btn:focus-visible { outline: 2px solid #00d4ff; outline-offset: 2px; }',
+    '.sbi-btn.is-current { opacity: 1; background: rgba(0, 212, 255, 0.92); color: #02131f; border-color: #00d4ff; }',
+    '.sbi-btn.is-current .sbi-i-play { display: none; }',
+    '.sbi-btn.is-current .sbi-i-bars { display: block; }',
+    '@media (prefers-reduced-motion: reduce) { .sbi-btn { transition: none !important; } }'
+  ].join('\n');
 
   let active = false;
   let material = null;
@@ -226,6 +237,12 @@
   let currentPrefetch = null;
   let minimized = false;
   let reducedMotion = false;
+  let iconHost = null;
+  let iconLayer = null;
+  let iconButtons = [];
+  let iconRanges = [];
+  let iconUpdateScheduled = false;
+  let iconListenersBound = false;
 
   try {
     reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -499,7 +516,6 @@
           </div>
           <div class="spr-head-actions">
             <span class="spr-prefetch" id="spr-prefetch" hidden></span>
-            <button type="button" class="spr-ghost" id="spr-pick" aria-haspopup="listbox" aria-expanded="false" aria-controls="spr-picker" title="选择从哪一段开始朗读">选段</button>
             <button type="button" class="spr-ghost" id="spr-settings" title="插件设置：默认音色、分语言语速、翻译模型、Notion、缓存" aria-label="打开插件设置">设置</button>
             <button type="button" class="spr-ghost" id="spr-side" title="打开侧边栏（翻译 / 设置 / 摘抄）">侧栏</button>
             <button type="button" class="spr-icon" id="spr-min" aria-label="收起朗读条" aria-expanded="true" title="收起朗读条">${ICON_CHEVRON}</button>
@@ -514,7 +530,7 @@
           <div class="spr-progress">
             <input type="range" class="spr-range" id="spr-seek" min="0" max="100" step="1" value="0" aria-label="朗读进度">
           </div>
-          <p class="spr-hint" id="spr-hint">点击原文任意段落，或点「选段」选择从哪一段开始朗读</p>
+          <p class="spr-hint" id="spr-hint">点段落前的播放小图标，或直接点击段落，从这一段开始朗读</p>
           <div class="spr-controls">
             <div class="spr-transport" role="group" aria-label="播放控制">
               <button type="button" class="spr-icon" id="spr-prev" aria-label="上一段" title="上一段">${ICON_PREV}</button>
@@ -535,13 +551,6 @@
               <label class="spr-field spr-voice-field"><span>音色</span><select id="spr-voice" aria-label="朗读音色"></select></label>
             </div>
           </div>
-          <div class="spr-picker" id="spr-picker" hidden>
-            <div class="spr-picker-head">
-              <span id="spr-picker-title">从哪一段开始朗读？</span>
-              <button type="button" class="spr-icon spr-picker-close" id="spr-picker-close" aria-label="关闭选段" title="关闭">${ICON_CLOSE}</button>
-            </div>
-            <div class="spr-picker-list" id="spr-picker-list" role="listbox" aria-labelledby="spr-picker-title"></div>
-          </div>
           <div class="spr-error" id="spr-error" hidden></div>
         </div>
       </div>
@@ -556,10 +565,6 @@
       doc: wrap.querySelector('#spr-doc'),
       miniText: wrap.querySelector('#spr-mini-text'),
       prefetch: wrap.querySelector('#spr-prefetch'),
-      pick: wrap.querySelector('#spr-pick'),
-      picker: wrap.querySelector('#spr-picker'),
-      pickerList: wrap.querySelector('#spr-picker-list'),
-      pickerClose: wrap.querySelector('#spr-picker-close'),
       hint: wrap.querySelector('#spr-hint'),
       settings: wrap.querySelector('#spr-settings'),
       side: wrap.querySelector('#spr-side'),
@@ -597,22 +602,6 @@
       }
     });
     els.min.addEventListener('click', () => setMinimized(!minimized));
-    els.pick.addEventListener('click', () => togglePicker(els.picker && els.picker.hidden));
-    els.pickerClose.addEventListener('click', () => closePicker(true));
-    els.pickerList.addEventListener('click', (event) => {
-      const item = event.target instanceof Element ? event.target.closest('.spr-pick-item') : null;
-      if (!item) return;
-      const blockIndex = Number(item.dataset.blockIndex);
-      if (!Number.isInteger(blockIndex) || blockIndex < 0) return;
-      closePicker(false);
-      requestPlayer('startFromBlock', { blockIndex });
-    });
-    els.picker.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        closePicker(true);
-      }
-    });
     els.mode.querySelectorAll('button').forEach((button) => {
       button.addEventListener('click', () => {
         if (!state || button.dataset.gran === state.granularity) return;
@@ -648,7 +637,6 @@
     }
     if (state) updateUiFromState();
     if (currentPrefetch) updatePrefetchChip();
-    renderBlockPicker();
   }
 
   function setMinimized(value) {
@@ -793,79 +781,179 @@
       showUiError(null);
     }
     updateMiniText();
-    updatePickerActive();
+    updateBlockIconActive();
   }
 
-  function clipBlockText(value, max = 64) {
-    const text = String(value || '').replace(/\s+/g, ' ').trim();
-    return text.length > max ? `${text.slice(0, max)}…` : text;
-  }
-
-  function renderBlockPicker() {
-    if (!els.pickerList) return;
-    const blocks = material && Array.isArray(material.blocks) ? material.blocks : [];
-    const fragment = document.createDocumentFragment();
-    blocks.forEach((block, index) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'spr-pick-item';
-      button.dataset.blockIndex = String(index);
-      button.setAttribute('role', 'option');
-      button.setAttribute('aria-selected', 'false');
-      button.setAttribute('aria-label', `从第 ${index + 1} 段开始朗读：${clipBlockText(block.text, 80)}`);
-      const no = document.createElement('span');
-      no.className = 'spr-pick-no';
-      no.textContent = String(index + 1).padStart(2, '0');
-      const text = document.createElement('span');
-      text.className = 'spr-pick-text';
-      text.textContent = clipBlockText(block.text, 72);
-      button.append(no, text);
-      fragment.append(button);
-    });
-    els.pickerList.replaceChildren(fragment);
-    updatePickerActive();
-  }
-
-  function updatePickerActive() {
-    if (!els.pickerList) return;
-    const activeBlock = state && state.chunk ? Number(state.chunk.blockIndex) : -1;
-    els.pickerList.querySelectorAll('.spr-pick-item').forEach((item) => {
-      const current = Number(item.dataset.blockIndex) === activeBlock;
-      item.classList.toggle('is-current', current);
-      item.setAttribute('aria-selected', current ? 'true' : 'false');
-    });
-  }
-
-  function togglePicker(open) {
-    if (!els.picker || !els.pick) return;
-    const show = Boolean(open);
-    els.picker.hidden = !show;
-    els.pick.setAttribute('aria-expanded', show ? 'true' : 'false');
-    if (show) {
-      updatePickerActive();
-      const current = els.pickerList.querySelector('.spr-pick-item.is-current') || els.pickerList.querySelector('.spr-pick-item');
-      if (current) {
-        try {
-          current.scrollIntoView({ block: 'nearest' });
-          current.focus({ preventScroll: true });
-        } catch (error) {
-          // 忽略
-        }
-      }
+  // -------------------------------------------------------------------------
+  // 段落前的播放小图标（独立 Shadow DOM 覆盖层，不修改正文 DOM）
+  // -------------------------------------------------------------------------
+  function ensureIconLayer() {
+    if (iconHost && iconHost.isConnected) return;
+    const container = document.createElement('div');
+    container.id = ICON_HOST_ID;
+    container.setAttribute('data-shengyi-ui', 'true');
+    const root = container.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = ICON_CSS;
+    const layer = document.createElement('div');
+    layer.className = 'sbi-layer';
+    root.append(style, layer);
+    (document.documentElement || document.body).append(container);
+    iconHost = container;
+    iconLayer = layer;
+    if (!iconListenersBound) {
+      iconListenersBound = true;
+      // capture 捕获嵌套容器的滚动；passive 不阻塞滚动
+      window.addEventListener('scroll', scheduleIconUpdate, { passive: true, capture: true });
+      window.addEventListener('resize', scheduleIconUpdate, { passive: true });
     }
   }
 
-  function closePicker(restoreFocus = false) {
-    if (!els.picker || els.picker.hidden) return;
-    els.picker.hidden = true;
-    els.pick.setAttribute('aria-expanded', 'false');
-    if (restoreFocus && els.pick) {
+  function destroyIconLayer() {
+    if (iconListenersBound) {
+      iconListenersBound = false;
+      window.removeEventListener('scroll', scheduleIconUpdate, { capture: true });
+      window.removeEventListener('resize', scheduleIconUpdate);
+    }
+    if (iconHost) {
       try {
-        els.pick.focus({ preventScroll: true });
+        iconHost.remove();
       } catch (error) {
         // 忽略
       }
     }
+    iconHost = null;
+    iconLayer = null;
+    iconButtons = [];
+    iconRanges = [];
+    iconUpdateScheduled = false;
+  }
+
+  /** 段落首行在视口中的位置（用 Range 取第一行的真实矩形，兼容居中 / 缩进排版）。 */
+  function blockFirstLineRect(index) {
+    const block = blockRanges[index];
+    if (!block || !textMap) return null;
+    const startIdx = block.start;
+    const endIdx = Math.min(block.start + 1, block.end - 1);
+    if (endIdx < startIdx || !textMap.nodes[startIdx] || !textMap.nodes[endIdx]) return null;
+    try {
+      let range = iconRanges[index];
+      if (!range) {
+        range = document.createRange();
+        range.setStart(textMap.nodes[startIdx], textMap.offsets[startIdx]);
+        range.setEnd(textMap.nodes[endIdx], textMap.offsets[endIdx] + 1);
+        iconRanges[index] = range;
+      }
+      const rects = range.getClientRects();
+      const rect = rects && rects.length ? rects[0] : range.getBoundingClientRect();
+      if (!rect || (!rect.width && !rect.height)) return null;
+      return rect;
+    } catch (error) {
+      iconRanges[index] = null;
+      return null;
+    }
+  }
+
+  function positionBlockIcons() {
+    if (!active || !iconLayer || !iconButtons.length) return;
+    const scrollX = window.scrollX || window.pageXOffset || 0;
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 800;
+    for (let i = 0; i < iconButtons.length; i += 1) {
+      const button = iconButtons[i];
+      if (!button) continue;
+      const rect = blockFirstLineRect(i);
+      if (!rect) {
+        button.style.display = 'none';
+        continue;
+      }
+      // 离视口太远的段落不参与定位，滚动回来时再显示
+      if (rect.bottom < -120 || rect.top > viewportHeight + 120) {
+        button.style.display = 'none';
+        continue;
+      }
+      // 优先放在段落左侧；左侧空间不足时贴到文档左边缘；实在放不下才放到行首内侧
+      const textLeft = rect.left + scrollX;
+      const preferred = textLeft - ICON_SIZE - 6;
+      let x;
+      if (preferred >= 0) x = preferred;
+      else if (textLeft >= ICON_SIZE + 2) x = 0;
+      else x = textLeft + 4;
+      const y = rect.top + scrollY + Math.max(0, (rect.height - ICON_SIZE) / 2);
+      button.style.display = '';
+      button.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    }
+  }
+
+  function scheduleIconUpdate() {
+    if (!active || iconUpdateScheduled) return;
+    iconUpdateScheduled = true;
+    window.requestAnimationFrame(() => {
+      iconUpdateScheduled = false;
+      positionBlockIcons();
+    });
+  }
+
+  function updateBlockIconActive() {
+    const activeBlock = state && state.chunk ? Number(state.chunk.blockIndex) : -1;
+    for (let i = 0; i < iconButtons.length; i += 1) {
+      const button = iconButtons[i];
+      if (!button) continue;
+      const current = i === activeBlock;
+      button.classList.toggle('is-current', current);
+      button.setAttribute('aria-current', current ? 'true' : 'false');
+    }
+  }
+
+  function renderBlockIcons() {
+    ensureIconLayer();
+    iconRanges = [];
+    const blocks = material && Array.isArray(material.blocks) ? material.blocks : [];
+    const fragment = document.createDocumentFragment();
+    iconButtons = blocks.map((block, index) => {
+      if (!blockRanges[index]) return null;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'sbi-btn';
+      button.dataset.blockIndex = String(index);
+      // 不进入页面 Tab 顺序，避免给长文章插入几百个焦点停靠点
+      button.tabIndex = -1;
+      const preview = String((block && block.text) || '').replace(/\s+/g, ' ').trim();
+      button.title = `从第 ${index + 1} 段开始朗读${preview ? `：${preview.length > 40 ? `${preview.slice(0, 40)}…` : preview}` : ''}`;
+      button.setAttribute('aria-label', `从第 ${index + 1} 段开始朗读`);
+      button.innerHTML = ICON_PLAY_SMALL + ICON_BARS_SMALL;
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!active) return;
+        requestPlayer('startFromBlock', { blockIndex: index });
+      });
+      fragment.append(button);
+      return button;
+    });
+    iconLayer.replaceChildren(fragment);
+    updateBlockIconActive();
+    positionBlockIcons();
+    // 图片、字体等延迟加载会改变排版：稍后再补两次定位
+    window.setTimeout(positionBlockIcons, 400);
+    window.setTimeout(positionBlockIcons, 1600);
+  }
+
+  /** 当前视口里最靠前的段落下标；没有段落落在视口内时返回视口下方第一个段落。 */
+  function firstVisibleBlockIndex() {
+    if (!active || !blockRanges.length) return null;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 800;
+    let fallback = null;
+    for (let i = 0; i < blockRanges.length; i += 1) {
+      const rect = blockFirstLineRect(i);
+      if (!rect) continue;
+      if (rect.bottom > 0 && rect.top < viewportHeight) return i;
+      if (rect.top >= viewportHeight) {
+        fallback = i;
+        break;
+      }
+    }
+    return fallback;
   }
 
   // -------------------------------------------------------------------------
@@ -924,6 +1012,7 @@
     if (!active || !state || !textMap || event.detail > 1) return;
     const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
     if (host && (path.includes(host) || event.target === host)) return;
+    if (iconHost && (path.includes(iconHost) || event.target === iconHost)) return;
     if (pointerDownAt) {
       const moved = Math.hypot(event.clientX - pointerDownAt.x, event.clientY - pointerDownAt.y);
       pointerDownAt = null;
@@ -935,7 +1024,6 @@
     if (selection && !selection.isCollapsed && selection.toString().trim()) return;
     const blockIndex = blockIndexAtPoint(event.clientX, event.clientY);
     if (blockIndex === null || blockIndex === undefined) return;
-    closePicker(false);
     requestPlayer('startFromBlock', { blockIndex });
   }
 
@@ -970,6 +1058,7 @@
     minimized = false;
     buildBlockRanges();
     ensureUi();
+    renderBlockIcons();
     currentRange = null;
     readRanges = [];
     lastHighlightKey = '';
@@ -1000,6 +1089,7 @@
     currentPrefetch = null;
     minimized = false;
     clearHighlights();
+    destroyIconLayer();
     if (host) {
       try {
         host.remove();
@@ -1083,6 +1173,14 @@
       case 'VB_PAGE_TEARDOWN':
         teardown();
         sendResponse({ ok: true });
+        return false;
+      case 'VB_PAGE_QUERY':
+        if (message.action === 'firstVisibleBlock') {
+          const blockIndex = firstVisibleBlockIndex();
+          sendResponse({ ok: true, blockIndex: Number.isInteger(blockIndex) ? blockIndex : null });
+          return false;
+        }
+        sendResponse({ ok: false });
         return false;
       default:
         return undefined;

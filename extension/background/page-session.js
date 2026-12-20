@@ -494,7 +494,26 @@ export async function startInlineReading(tab, { preferSelection = true } = {}) {
     voices: voiceOptions
   });
 
-  // 先给网页一个即时状态，立刻标注第一段并显示“正在合成语音…”。
+  // 默认从「当前视口里正在展示的段落」开始朗读，而不是永远从第一段开始。
+  let startBlockIndex = 0;
+  if (!usedSelection) {
+    const visible = await sendTab(tabId, { type: 'VB_PAGE_QUERY', action: 'firstVisibleBlock' });
+    if (visible && visible.ok && Number.isInteger(visible.blockIndex) && visible.blockIndex > 0) {
+      startBlockIndex = visible.blockIndex;
+    }
+  }
+  let startIndex = 0;
+  if (startBlockIndex > 0) {
+    const found = chunks.findIndex((chunk) => chunk.blockIndex >= startBlockIndex);
+    if (found > 0) startIndex = found;
+  }
+  if (startIndex > 0) {
+    session.currentIndex = startIndex;
+    session.updatedAt = Date.now();
+    await saveSession();
+  }
+
+  // 先给网页一个即时状态，立刻标注起始段落并显示“正在合成语音…”。
   lastPlayerState = {
     active: true,
     sessionId: session.id,
@@ -503,9 +522,9 @@ export async function startInlineReading(tab, { preferSelection = true } = {}) {
     loading: true,
     finished: false,
     hasStarted: true,
-    currentIndex: 0,
+    currentIndex: startIndex,
     total: chunks.length,
-    chunk: syncedChunk(session, chunks, 0),
+    chunk: syncedChunk(session, chunks, startIndex),
     voice,
     rate,
     granularity,
@@ -519,7 +538,7 @@ export async function startInlineReading(tab, { preferSelection = true } = {}) {
     await sendOffscreen({
       type: 'VB_OFFSCREEN_LOAD',
       session: buildOffscreenPayload(session, chunks),
-      startIndex: 0,
+      startIndex,
       autoPlay: true
     });
   } catch (error) {

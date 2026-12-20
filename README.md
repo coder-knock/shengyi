@@ -1,4 +1,4 @@
-# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.3
+# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.4
 
 > 扩展内品牌名：**拿客声译（KNOCK · READ & TRANSLATE）**；本文档与代码路径沿用项目名「声译 / shengyi」。
 
@@ -120,6 +120,8 @@ python3 -m pip install -r bridge/requirements.txt
 ### 4.1 原文朗读与网页标注
 
 - **默认入口**：点击工具栏图标直接在原文中启动；有选中文字时读选区，否则提取整页正文。受限页面（`chrome://`、扩展商店、`file://`、PDF）自动回退到侧边栏。
+- **从当前视口起播**：整页朗读时默认从**页面当前正在展示的那一段**开始（而不是永远从第一段开始），滚动到哪儿就从哪儿听；读选区时仍从选区开头开始。
+- **段落前的播放小图标**：每个可朗读段落前有一个半透明圆形播放键，鼠标悬停变亮，点击即从该段开始朗读；当前正在朗读的段落显示为动态声波图标。图标放在独立的 Shadow DOM 覆盖层里按文档坐标定位，**不修改网页正文 DOM**；它们不进入页面的 Tab 顺序（避免给长文章插入几百个焦点停靠点），键盘用户仍可用朗读条控制。直接点击段落文字同样可以起播。
 - **原文定位**：把页面可见文本压成紧凑串并建立字符到 DOM 的映射；段落按提取顺序依次匹配，句子 / 长句片段在段内匹配。隐藏元素、站点导航、朗读条自身不参与映射。
 - **标注方式**：`::highlight(shengyi-current)` 青色高亮当前段 / 句并加下划线，`::highlight(shengyi-read)` 保留很淡的已读标记；页面其余文字、排版与交互不受影响。
 - **后台播放**：`offscreen/offscreen.html` 持有 `Audio`，向本地语音桥取音频并优先命中 IndexedDB 缓存；播放 / 暂停、上一句 / 下一句、进度、语速、音色与粒度全部经 Service Worker 转发。Offscreen 因空闲被浏览器回收后，Service Worker 用 `chrome.storage.session` 的会话（含当前段）自动重建，断点继续。
@@ -274,7 +276,7 @@ python3 -m pip install -r bridge/requirements.txt
 ```text
 shengyi/
 ├── extension/                      # ← 在 chrome://extensions 里加载这一层
-│   ├── manifest.json               # Manifest V3，v1.2.3（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
+│   ├── manifest.json               # Manifest V3，v1.2.4（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
 │   ├── background/
 │   │   ├── service-worker.js       # 工具栏 / 右键菜单 / 消息总线 / alarms 唤醒 / 生命周期清理
 │   │   ├── prefetch.js             # 后台分段预朗诵（批次、单段重试、waiting 自动恢复、保活）
@@ -373,4 +375,4 @@ bash scripts/package.sh
 
 ---
 
-声译 v1.2.3 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
+声译 v1.2.4 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
