@@ -12,6 +12,10 @@ __pycache__/
 # 本地验收截图（docs/ 中只保留下精选截图）
 /shots/
 
+# 主页产物里的图片与下载包（由 scripts/build-site.sh 从 docs/ 与 dist/ 组装）
+/site/assets/img/
+/site/download/
+
 # 编辑器 / 临时文件
 *.log
 *.swp

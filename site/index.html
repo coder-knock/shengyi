@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>声译 · 网页朗读与翻译 Chrome 扩展</title>
+  <meta name="description" content="声译（拿客声译）是一款 Chrome 扩展：在原文里朗读并标注，Edge TTS 自然音色与语速可调，支持后台分段预朗诵、逐句朗读、一键翻译与 Notion 摘抄生词词卡。本地优先，隐私可控。">
+  <meta name="keywords" content="Chrome扩展,网页朗读,Edge TTS,文本转语音,朗读翻译,Notion摘抄,英语学习,逐句朗读">
+  <meta name="theme-color" content="#040c14">
+  <link rel="icon" href="./assets/knock-voice.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/site.css">
+  <meta property="og:title" content="声译 · 网页朗读与翻译 Chrome 扩展">
+  <meta property="og:description" content="在原文里朗读并标注：自然音色、可调语速、后台预朗诵、一键翻译、Notion 摘抄与生词词卡。">
+  <meta property="og:type" content="website">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-head">
+    <div class="wrap head-inner">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text">
+          <strong>声译</strong>
+          <small>网页朗读与翻译</small>
+        </span>
+      </a>
+      <nav class="head-nav" aria-label="主导航">
+        <a href="#features">功能</a>
+        <a href="#preview">界面</a>
+        <a href="#start">上手</a>
+        <a href="#faq">常见问题</a>
+        <a class="btn btn-ghost" href="#download">下载</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="hero">
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow">Chrome MV3 扩展 · 本地优先</p>
+          <h1>让每一段文字，<span class="accent">都有声音</span></h1>
+          <p class="lead">
+            声译（拿客声译）直接在网页原文里朗读并高亮当前段落：Edge TTS 自然音色、语速可调、可逐句读；
+            后台分段预朗诵让整篇先缓存好，之后点开就出声；还能一键翻译、把好词好句摘进 Notion。
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="./download/shengyi-extension-1.2.5.zip" download>下载扩展（Chrome 商店版同款）</a>
+            <a class="btn btn-ghost" href="#start">三步上手</a>
+          </div>
+          <ul class="hero-points">
+            <li>本地语音桥，只在本机合成</li>
+            <li>密钥与历史都存在你自己的浏览器里</li>
+            <li>无统计 SDK，不后台采集</li>
+          </ul>
+        </div>
+        <div class="hero-shot">
+          <img src="./assets/img/inline-reading.png" alt="声译在网页原文中朗读并高亮当前段落" width="960" height="600" loading="eager" decoding="async">
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <h2 class="section-title">六件事，串成一条顺手的阅读流</h2>
+        <p class="section-sub">从「想听」到「记住」，都在同一个扩展里完成，不必来回切工具。</p>
+        <div class="grid">
+          <article class="card">
+            <h3>原文朗读与标注</h3>
+            <p>点扩展图标就在正文里开始朗读，当前段／句青色高亮，已读段落留淡痕。段落前有小播放键，点哪段就从哪段开始。</p>
+          </article>
+          <article class="card">
+            <h3>逐句朗读模式</h3>
+            <p>按段或按句自由切换，分句会避开缩写、小数与域名；中英混排可只读中文段或英文段。</p>
+          </article>
+          <article class="card">
+            <h3>后台分段预朗诵</h3>
+            <p>整篇在后台分批合成并写入本机缓存，关掉侧边栏也继续。之后播放不再等合成，直接出声。</p>
+          </article>
+          <article class="card">
+            <h3>翻译与 AI 模型</h3>
+            <p>浏览器内置翻译、免费在线翻译，或接任意 OpenAI 兼容接口（DeepSeek、通义、Kimi、智谱、硅基流动、Ollama…）。</p>
+          </article>
+          <article class="card">
+            <h3>Notion 摘抄与词卡</h3>
+            <p>好词好句一键存进 Notion，可附语音；英语学习还能生成生词卡、复用学习历史、按间隔复习清单跟进。</p>
+          </article>
+          <article class="card">
+            <h3>缓存与隐私可控</h3>
+            <p>语音与翻译缓存都归你管：可按条筛选、逐条删除。设置、密钥与学习历史只留在本机浏览器。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="preview">
+      <div class="wrap">
+        <h2 class="section-title">界面长这样</h2>
+        <p class="section-sub">朗读条固定在页面底部，侧边栏负责翻译、摘抄与设置。</p>
+        <div class="shots">
+          <figure class="shot">
+            <img src="./assets/img/panel-background-prefetch.png" alt="侧边栏显示后台分段预朗诵进度" loading="lazy" decoding="async">
+            <figcaption>后台分段预朗诵：进度、缓存命中与「直接播放」</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="./assets/img/english-cards.png" alt="英语学习：AI 短语分析与生词卡生成" loading="lazy" decoding="async">
+            <figcaption>英语学习：AI 短语分析 + 生词卡生成与复习清单</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="./assets/img/cache-manager.png" alt="缓存管理：按音色筛选并逐条删除语音缓存" loading="lazy" decoding="async">
+            <figcaption>缓存管理：按音色筛选、搜索、逐条勾选删除</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="./assets/img/mixed.png" alt="中英混排页面按语言段分别朗读与翻译" loading="lazy" decoding="async">
+            <figcaption>中英混排：只读中文段或英文段，互不干扰</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="start">
+      <div class="wrap">
+        <h2 class="section-title">三步开始</h2>
+        <ol class="steps">
+          <li>
+            <span class="step-no">1</span>
+            <div>
+              <h3>启动本地语音桥</h3>
+              <p>声译用 Edge TTS 合成语音，需要一个跑在本机的服务。解压后执行 <code>scripts/start-bridge.sh</code>（Windows 用 <code>.command</code> 之外的 <code>.sh</code>/PowerShell 均可），或直接 <code>python3 bridge/server.py</code>。</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-no">2</span>
+            <div>
+              <h3>加载扩展</h3>
+              <p>打开 <code>chrome://extensions</code> → 开启「开发者模式」→「加载已解压的扩展程序」→ 选中解压出来的 <code>extension</code> 目录。首次安装会自动打开使用指南。</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-no">3</span>
+            <div>
+              <h3>在网页上直接用</h3>
+              <p>点扩展图标即可在原文里朗读并标注；从当前正在看的那一段开始。侧边栏里可以翻译、摘抄到 Notion、调整音色与语速。</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="download">
+      <div class="wrap">
+        <h2 class="section-title">下载</h2>
+        <p class="section-sub">两个包，按需要选：只要扩展用第一个；要本地语音桥就用完整工程包。</p>
+        <div class="grid grid-2">
+          <article class="card dl">
+            <h3>扩展包</h3>
+            <p class="dl-meta">shengyi-extension-1.2.5.zip · 约 200 KB</p>
+            <p>只含扩展本体，用「加载已解压的扩展程序」安装（解压后选 <code>extension</code> 目录）。</p>
+            <a class="btn btn-primary" href="./download/shengyi-extension-1.2.5.zip" download>下载扩展包</a>
+          </article>
+          <article class="card dl">
+            <h3>完整工程包</h3>
+            <p class="dl-meta">shengyi-complete-1.2.5.zip · 约 11 MB</p>
+            <p>含扩展、本地语音桥（Python）、使用文档与测试脚本，适合二次开发。</p>
+            <a class="btn btn-ghost" href="./download/shengyi-complete-1.2.5.zip" download>下载完整工程包</a>
+          </article>
+        </div>
+        <p class="fineprint">Edge TTS 使用微软 Edge 在线朗读服务，需要联网；商业使用请自行确认服务条款。</p>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="wrap wrap-narrow">
+        <h2 class="section-title">常见问题</h2>
+        <dl class="faq">
+          <dt>一定要装那个 Python 服务吗？</dt>
+          <dd>要。语音由微软 Edge 朗读服务合成，声译用一个跑在本机的语音桥把请求转过去，它只监听 <code>127.0.0.1</code>，不对外暴露。已缓存的音频在离线时也能播放。</dd>
+
+          <dt>它会把我读的网页传到哪里？</dt>
+          <dd>朗读文本只发往本机语音桥，再转发到微软 Edge 朗读服务；翻译文本只发给你选定的翻译引擎；摘抄内容与（勾选时的）音频只发往 <code>api.notion.com</code>。没有统计 SDK。</dd>
+
+          <dt>为什么点了图标不从我正在看的那段开始？</dt>
+          <dd>如果页面上有选中的文字，声译会优先读选区（从选区开头开始）；没有选区时，会从当前视口里最靠上、正在展示的那一段开始。</dd>
+
+          <dt>能换音色和语速吗？</dt>
+          <dd>能。侧边栏与朗读条都能随时切换；还可以在设置里给中文、英文、日、韩、法、德、西分别指定默认音色与语速。手动调整会被记住，换网站也保留。</dd>
+
+          <dt>支持哪些浏览器？</dt>
+          <dd>基于 Chrome / Edge 的 Manifest V3 扩展，需要 Chrome 116 及以上。</dd>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap foot-inner">
+      <div>
+        <span class="brand-text">
+          <strong>声译</strong>
+          <small>拿客声译 · 本地优先的网页朗读与翻译扩展</small>
+        </span>
+      </div>
+      <p class="foot-note">v1.2.5 · 声译让每一段文字，都有声音。</p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,7 @@
+# 声译主页 · 阿里云 ESA Pages 部署配置
+# 部署：esa-cli deploy --assets ./site --environment production --skip-update-check
+# 绑定域名：esa-cli domain add shengyi.coderknock.com
+name = "shengyi"
+
+[assets]
+directory = "./site"

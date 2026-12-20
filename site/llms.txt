@@ -1,0 +1,32 @@
+# 声译 · 网页朗读与翻译 Chrome 扩展
+
+> 声译（拿客声译）是一款 Manifest V3 Chrome 扩展：在网页原文里朗读并高亮当前段落 / 句子，Edge TTS 自然音色与语速可调，支持后台分段预朗诵、逐句朗读、一键翻译（内置 / 免费在线 / 任意 OpenAI 兼容大模型），并能把好词好句与生词卡摘进 Notion。
+
+- 官网：https://shengyi.coderknock.com
+- 扩展包：https://shengyi.coderknock.com/download/shengyi-extension-1.2.5.zip
+- 完整工程包（含本地语音桥、文档与测试）：https://shengyi.coderknock.com/download/shengyi-complete-1.2.5.zip
+
+## 核心能力
+
+1. **原文朗读与标注**：点扩展图标即在正文里朗读，`::highlight` 高亮当前段 / 句，已读段落留淡痕；页面正文 DOM 不被修改。
+2. **段落前播放小图标**：每个可朗读段落前有播放键，点击即从该段开始；独立 Shadow DOM 覆盖层定位，不进入页面 Tab 顺序。
+3. **默认从当前视口段落起播**：整页朗读从「正在展示的那一段」开始；页面上有选区时优先读选区。
+4. **逐句朗读模式**：中英文分句，避开缩写、小数与域名；可只读中文段或英文段。
+5. **后台分段预朗诵**：整篇分批合成写入本机 IndexedDB 缓存，关掉侧栏继续；毒丸片段单独跳过，不中断整篇。
+6. **翻译**：Chrome 内置 Translator API、MyMemory 免费在线，或任意 OpenAI 兼容接口（DeepSeek、通义千问、Kimi、智谱、硅基流动、Ollama 等）；长文按批次 3 路并发，429/503 自动退避重试。
+7. **Notion 摘抄与英语词卡**：摘抄可选附语音；AI 短语分析 + 基于学习历史的陌生词标注 + 生词词卡 + 间隔复习清单。
+8. **缓存与隐私**：语音 / 翻译缓存可按条筛选与删除；设置、API Key、Notion Token 与学习历史只存在本机浏览器。
+
+## 使用前提
+
+- 需要 Chrome / Edge 116 及以上（Manifest V3）。
+- 需要本机语音桥：解压后运行 `python3 bridge/server.py`（或 `scripts/start-bridge.sh`），它只监听 `127.0.0.1`。
+- Edge TTS 依赖微软 Edge 在线朗读服务，需要联网；已缓存的音频离线可播。
+
+## 隐私
+
+没有统计 SDK，不后台采集。朗读文本只发往本机语音桥与微软 Edge 朗读服务；翻译文本只发往所选翻译引擎；摘抄内容与（勾选时的）音频只发往 `api.notion.com`。
+
+## 许可与来源
+
+Edge TTS 能力来自社区项目 edge-tts（微软 Edge 在线朗读服务，非官方 SLA）。商业使用请自行确认服务条款。
