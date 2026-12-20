@@ -10,6 +10,7 @@
     "test:all": "npm run test && npm run test:bridge",
     "bridge": "python3 bridge/server.py",
     "preview": "python3 scripts/build-preview.py && python3 -m http.server 8090",
-    "package": "bash scripts/package.sh"
+    "package": "bash scripts/package.sh",
+    "docs": "node scripts/build-docs.mjs"
   }
 }
