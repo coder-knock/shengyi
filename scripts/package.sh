@@ -11,7 +11,9 @@ cd "$ROOT"
 
 VERSION="$(python3 -c "import json,pathlib;print(json.loads(pathlib.Path('extension/manifest.json').read_text(encoding='utf-8'))['version'])")"
 DIST="$ROOT/dist"
-rm -rf "$DIST"
+# 只清理本脚本产出的 zip，不要连坐删掉 dist/ 里的单文件语音桥
+# （那是 build-bridge.sh 的产物，两者互不依赖但共用 dist/ 目录）
+rm -f "$DIST/shengyi-extension-$VERSION.zip" "$DIST/shengyi-complete-$VERSION.zip"
 mkdir -p "$DIST"
 
 # 扩展包：排除系统与编辑器杂项文件
