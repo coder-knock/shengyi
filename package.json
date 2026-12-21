@@ -8,7 +8,9 @@
     "test": "node tests/run-tests.mjs && node --test tests/brand.test.mjs",
     "test:bridge": "python3 tests/test_bridge.py",
     "test:all": "npm run test && npm run test:bridge",
-    "bridge": "python3 bridge/server.py",
+    "bridge": "bash scripts/start-bridge.sh",
+    "bridge:build": "bash scripts/build-bridge.sh",
+    "bridge:verify": "python3 scripts/verify-bridge.py",
     "preview": "python3 scripts/build-preview.py && python3 -m http.server 8090",
     "package": "bash scripts/package.sh",
     "docs": "node scripts/build-docs.mjs"

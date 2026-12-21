@@ -272,6 +272,131 @@ class BridgeProxyProbeTests(unittest.TestCase):
         self.assertTrue(bridge._PROXY_EVENT.is_set())
 
 
+class BridgeProxyFailoverTests(unittest.TestCase):
+    """代理失效自愈：代理端口通 ≠ 能真正转发长连接。
+
+    代理在真实合成中失败时，必须能立刻改走直连，而不是让整条朗读链路瘫掉。
+    """
+
+    def setUp(self):
+        self.saved = (
+            bridge.PROXY,
+            bridge._PROXY_RESOLVED,
+            bridge._PROXY_DISABLED,
+            bridge._PROXY_EXPLICIT,
+            bridge._PROXY_WAIT_MAX,
+        )
+        bridge.PROXY = None
+        bridge._PROXY_RESOLVED = True
+        bridge._PROXY_DISABLED = False
+        bridge._PROXY_EXPLICIT = False
+        bridge._PROXY_WAIT_MAX = 0.2
+        bridge._PROXY_EVENT.set()
+        # 避免测试真的去跑后台重新探测线程
+        self._saved_pick = bridge._pick_working_proxy
+        bridge._pick_working_proxy = lambda: None
+
+    def tearDown(self):
+        (
+            bridge.PROXY,
+            bridge._PROXY_RESOLVED,
+            bridge._PROXY_DISABLED,
+            bridge._PROXY_EXPLICIT,
+            bridge._PROXY_WAIT_MAX,
+        ) = self.saved
+        bridge._pick_working_proxy = self._saved_pick
+        bridge._PROXY_EVENT.clear()
+
+    def test_is_network_error_classification(self):
+        self.assertTrue(bridge._is_network_error(TimeoutError("timed out")))
+        self.assertTrue(bridge._is_network_error(ConnectionError("connection refused")))
+        self.assertTrue(bridge._is_network_error(RuntimeError("proxy error")))
+        # 参数类错误不该触发换通道重试
+        self.assertFalse(bridge._is_network_error(ValueError("invalid voice name")))
+
+    def test_disabled_proxy_falls_back_to_direct(self):
+        bridge.PROXY = "http://127.0.0.1:29290"
+        bridge._PROXY_DISABLED = True
+        self.assertIsNone(bridge.resolve_proxy(), "代理被判失效后应改走直连")
+
+    def test_demote_probe_proxy_disables_it(self):
+        bridge.PROXY = "http://127.0.0.1:29290"
+        bridge._demote_proxy("http://127.0.0.1:29290")
+        self.assertTrue(bridge._PROXY_DISABLED)
+        self.assertIsNone(bridge.resolve_proxy())
+
+    def test_explicit_proxy_is_not_auto_demoted(self):
+        # --proxy 是用户的明确选择，即使失效也不自动摘除，只在单次请求内回退直连
+        bridge.set_proxy("http://127.0.0.1:29290")
+        self.assertTrue(bridge._PROXY_EXPLICIT)
+        bridge._demote_proxy("http://127.0.0.1:29290")
+        self.assertFalse(bridge._PROXY_DISABLED, "显式指定的代理不应被自动摘除")
+        self.assertEqual(bridge.resolve_proxy(), "http://127.0.0.1:29290")
+
+    def test_synthesize_retries_direct_when_proxy_fails(self):
+        """代理通道失败时，应立刻用直连重试并成功返回。"""
+        bridge.PROXY = "http://127.0.0.1:29290"
+        attempts = []
+
+        def fake_run(factory, timeout):
+            # 代理那次抛网络错误；直连那次返回音频
+            proxy_used = bridge.resolve_proxy()
+            attempts.append(proxy_used)
+            if proxy_used:
+                raise TimeoutError("proxy handshake timed out")
+            return b"ID3-direct"
+
+        saved_run = bridge.ASYNC.run
+        bridge.ASYNC.run = fake_run
+        try:
+            audio = bridge.synthesize("测试文本", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+        finally:
+            bridge.ASYNC.run = saved_run
+
+        self.assertEqual(audio, b"ID3-direct")
+        self.assertEqual(attempts[0], "http://127.0.0.1:29290", "第一次应走代理")
+        self.assertIsNone(attempts[1], "代理失败后应立即改走直连")
+
+    def test_synthesize_does_not_retry_direct_without_proxy(self):
+        """本来就是直连时，不要做无意义的「直连再试」。"""
+        bridge.PROXY = None
+        attempts = []
+
+        def fake_run(factory, timeout):
+            attempts.append(bridge.resolve_proxy())
+            raise TimeoutError("network down")
+
+        saved_run = bridge.ASYNC.run
+        bridge.ASYNC.run = fake_run
+        try:
+            with self.assertRaises(Exception):
+                bridge.synthesize("测试文本", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+        finally:
+            bridge.ASYNC.run = saved_run
+
+        self.assertTrue(all(p is None for p in attempts))
+        self.assertEqual(len(attempts), 2, "直连失败只做一次整体重试")
+
+    def test_synthesize_skips_retry_for_invalid_params(self):
+        """参数错误不应触发任何重试，避免无意义等待。"""
+        bridge.PROXY = None
+        attempts = []
+
+        def fake_run(factory, timeout):
+            attempts.append(1)
+            raise ValueError("invalid voice")
+
+        saved_run = bridge.ASYNC.run
+        bridge.ASYNC.run = fake_run
+        try:
+            with self.assertRaises(Exception):
+                bridge.synthesize("测试文本", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+        finally:
+            bridge.ASYNC.run = saved_run
+
+        self.assertEqual(len(attempts), 1, "参数错误不应重试")
+
+
 class BridgeCoalescingTests(unittest.TestCase):
     """并发合并与并发上限：避免同一段被重复合成、避免并发过高被微软限流。"""
 

@@ -32,13 +32,53 @@ VERSION = "1.0.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 
+# PyInstaller 冻结运行标记：单文件程序里 sys.frozen 为 True，
+# 此时不能假设解释器、pip 或源码目录存在。
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def _repair_certifi_path() -> None:
+    """修正冻结运行下的 CA 根证书路径。
+
+    edge_tts 在 import 期就用 certifi.where() 创建 SSL 上下文，
+    而 PyInstaller 把证书解包到 sys._MEIPASS 下，certifi 默认指向源码目录会失败。
+    这里必须在 import edge_tts 之前执行。
+    """
+    if not IS_FROZEN:
+        return
+    try:
+        import certifi
+    except ImportError:  # pragma: no cover - certifi 是 edge-tts 的硬依赖
+        return
+    bundle = getattr(sys, "_MEIPASS", "")
+    if not bundle:
+        return
+    candidates = [
+        os.path.join(bundle, "certifi", "cacert.pem"),
+        os.path.join(bundle, "cacert.pem"),
+    ]
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            try:
+                certifi.where = lambda _p=candidate: _p
+                certifi.core.where = lambda _p=candidate: _p  # type: ignore[attr-defined]
+            except Exception:  # pragma: no cover
+                pass
+            return
+
+
+_repair_certifi_path()
+
 try:
     import edge_tts
 except ImportError:  # pragma: no cover - 启动时直接提示
-    sys.stderr.write(
-        "\n[声译] 缺少依赖 edge-tts。请先运行：\n"
-        "  python3 -m pip install -r bridge/requirements.txt\n\n"
-    )
+    if IS_FROZEN:
+        sys.stderr.write("\n[声译] 单文件程序缺少 edge-tts 组件，请重新构建语音桥。\n\n")
+    else:
+        sys.stderr.write(
+            "\n[声译] 缺少依赖 edge-tts。请先运行：\n"
+            "  python3 -m pip install -r bridge/requirements.txt\n\n"
+        )
     raise SystemExit(1)
 
 try:
@@ -57,6 +97,12 @@ MAX_CONCURRENT_SYNTH = 4
 MAX_HTTP_WORKERS = 16
 # 单个连接读取请求体的最长等待时间，避免慢客户端长期占住工作线程。
 SOCKET_TIMEOUT_SECONDS = 20
+# 建连超时：走代理时更短——代理端口通不代表能转发，收紧后能更快切回直连。
+PROXY_CONNECT_TIMEOUT = 6
+DIRECT_CONNECT_TIMEOUT = 10
+# 单次合成的整体超时预算（秒）。走代理时更短：代理卡死要尽快切回直连。
+SYNTH_TIMEOUT = 22
+PROXY_SYNTH_TIMEOUT = 10
 VOICE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,24}){2,4}$")
 RATE_RE = re.compile(r"^([+-]?)(\d{1,3})%$")
 PITCH_RE = re.compile(r"^([+-]?)(\d{1,3})Hz$")
@@ -91,6 +137,12 @@ _PROXY_RESOLVED = False
 _PROXY_EVENT = threading.Event()
 # 主线程最多为代理探测等待多久（秒）。超时则先用直连，不让首次合成被完全阻塞。
 _PROXY_WAIT_MAX = 3.0
+# 代理在真实合成中失效后置位：期间一律走直连，直到后台重新探测到可用代理。
+_PROXY_DISABLED = False
+# 代理是否由用户显式指定（--proxy / 环境变量）。显式指定的代理不自动摘除。
+_PROXY_EXPLICIT = False
+# 保护代理状态的读写，避免多线程同时改 PROXY / _PROXY_DISABLED。
+_PROXY_STATE_LOCK = threading.Lock()
 
 
 def _normalize_proxy(value: str) -> str:
@@ -241,7 +293,15 @@ def _proxy_works(proxy: Optional[str]) -> bool:
     async def _probe() -> bool:
         try:
             # 文本很短，把流消费完，让 edge_tts 正常收尾关闭 session。
-            communicate = edge_tts.Communicate("a", "zh-CN-XiaoxiaoNeural", proxy=proxy)
+            # connect_timeout 收紧、max_retries=1：探测一个死代理不该耗掉 20 多秒，
+            # 否则候选列表越长，整体探测时间越不可控。
+            communicate = edge_tts.Communicate(
+                "a",
+                "zh-CN-XiaoxiaoNeural",
+                proxy=proxy,
+                connect_timeout=PROXY_CONNECT_TIMEOUT,
+                max_retries=1,
+            )
             got_audio = False
             async for chunk in communicate.stream():
                 if chunk.get("type") == "audio" and chunk.get("data"):
@@ -267,13 +327,7 @@ def _probe_proxy_background() -> None:
     global PROXY, _PROXY_RESOLVED
     if _PROXY_RESOLVED:
         return
-    chosen = None
-    for candidate in _probe_candidates():
-        if not _proxy_reachable(candidate):
-            continue
-        if _proxy_works(candidate):
-            chosen = candidate
-            break
+    chosen = _pick_working_proxy()
     PROXY = chosen
     _PROXY_RESOLVED = True
     _PROXY_EVENT.set()
@@ -283,15 +337,72 @@ def _probe_proxy_background() -> None:
         )
 
 
+def _pick_working_proxy() -> Optional[str]:
+    """逐个验证候选代理，返回第一个能真正完成合成的地址；都不行则返回 None。"""
+    for candidate in _probe_candidates():
+        if not _proxy_reachable(candidate):
+            continue
+        if _proxy_works(candidate):
+            return candidate
+    return None
+
+
+def _reprobe_proxy_background() -> None:
+    """后台线程：代理在真实合成中失效后，重新挑一个可用的代理。
+
+    挑到新代理就恢复走代理；依然没有可用代理就保持直连。
+    """
+    global PROXY, _PROXY_DISABLED
+    chosen = _pick_working_proxy()
+    with _PROXY_STATE_LOCK:
+        if chosen:
+            PROXY = chosen
+            _PROXY_DISABLED = False
+            if VERBOSE:
+                sys.stderr.write("[proxy] 已切换到代理：{}\n".format(chosen))
+        else:
+            _PROXY_DISABLED = True
+            if VERBOSE:
+                sys.stderr.write("[proxy] 未找到其他可用代理，继续直连\n")
+
+
+def _demote_proxy(proxy: Optional[str]) -> None:
+    """代理在真实合成中失败时的处置。
+
+    只自动摘除「探测出来的」代理：显式 --proxy 是用户的明确选择，
+    仍然保留，只在单次请求内回退直连。
+
+    摘除后会在后台重新探测其他代理；探到就把通道切回去，
+    探不到就保持直连——直连可用总比整条链路瘫掉好。
+    """
+    global _PROXY_DISABLED
+    if not proxy or _PROXY_EXPLICIT:
+        return
+    with _PROXY_STATE_LOCK:
+        if _PROXY_DISABLED:
+            return
+        _PROXY_DISABLED = True
+    if VERBOSE:
+        sys.stderr.write(
+            "[proxy] {} 合成失败，暂时改用直连并重新探测其他代理\n".format(proxy)
+        )
+    threading.Thread(target=_reprobe_proxy_background, name="proxy-reprobe", daemon=True).start()
+
+
 def resolve_proxy() -> Optional[str]:
     """返回本次进程使用的代理地址，None 表示直连。
 
     若后台探测尚未完成，最多等待 _PROXY_WAIT_MAX 秒；超时则先用直连，
     让首次合成不至于被代理探测完全阻塞（后台线程随后会纠正结果）。
+
+    若此前判定代理失效（_PROXY_DISABLED），返回 None 走直连，
+    直到后台重新探测到可用代理为止。
     """
     global PROXY, _PROXY_RESOLVED
     if not _PROXY_RESOLVED:
         _PROXY_EVENT.wait(timeout=_PROXY_WAIT_MAX)
+    if _PROXY_DISABLED:
+        return None
     return PROXY
 
 
@@ -308,18 +419,23 @@ def set_proxy(value: Optional[str]) -> None:
     """显式设置代理（--proxy / 环境变量），覆盖自动探测结果。
 
     传入 none / off / direct / 直连 表示强制直连。
+
+    显式指定的代理会被标记为「用户选择」，即使运行中失效也不会被自动摘除，
+    只在单次请求内回退直连——尊重用户的显式意图。
     """
-    global PROXY, _PROXY_RESOLVED
+    global PROXY, _PROXY_RESOLVED, _PROXY_DISABLED, _PROXY_EXPLICIT
     if value:
         value = value.strip()
         if value.lower() in ("none", "off", "direct", "直连", "0", "false"):
             value = None
         elif not value.startswith(("http://", "https://", "socks5://", "socks5h://")):
             value = "http://" + value
-    PROXY = value or None
-    _PROXY_RESOLVED = True
+    with _PROXY_STATE_LOCK:
+        PROXY = value or None
+        _PROXY_RESOLVED = True
+        _PROXY_DISABLED = False
+        _PROXY_EXPLICIT = True
     _PROXY_EVENT.set()
-    _PROXY_RESOLVED = True
 
 
 # 仅作为音色列表接口暂时不可用时的兜底，不参与合成。
@@ -445,11 +561,19 @@ class VoiceCache:
     def _fetch(self, waiter: _VoiceFetch) -> Tuple[list, bool]:
         proxy = resolve_proxy()
 
-        async def _list() -> list:
-            connector = await ASYNC._connector_for(proxy)
-            return await edge_tts.list_voices(connector=connector, proxy=proxy)
+        async def _list(target_proxy: Optional[str]) -> list:
+            connector = await ASYNC._connector_for(target_proxy)
+            return await edge_tts.list_voices(connector=connector, proxy=target_proxy)
 
-        raw = ASYNC.run(lambda: _with_timeout(_list(), 25), timeout=28)
+        try:
+            raw = ASYNC.run(lambda: _with_timeout(_list(proxy), 25), timeout=28)
+        except Exception as exc:
+            # 走代理失败时用直连再试一次：代理端口通 ≠ 能真正转发请求。
+            if proxy and _is_network_error(exc):
+                _demote_proxy(proxy)
+                raw = ASYNC.run(lambda: _with_timeout(_list(None), 25), timeout=28)
+            else:
+                raise
         voices = []
         for item in raw:
             voices.append(
@@ -592,11 +716,19 @@ async def _with_timeout(coro: Any, seconds: float) -> Any:
     return await asyncio.wait_for(coro, timeout=seconds)
 
 
-async def _synthesize_async(text: str, voice: str, rate: str, pitch: str) -> bytes:
-    proxy = resolve_proxy()
+async def _synthesize_async(text: str, voice: str, rate: str, pitch: str, proxy: Optional[str]) -> bytes:
     connector = await ASYNC._connector_for(proxy)
     communicate = edge_tts.Communicate(
-        text, voice, rate=rate, pitch=pitch, proxy=proxy, connector=connector
+        text,
+        voice,
+        rate=rate,
+        pitch=pitch,
+        proxy=proxy,
+        connector=connector,
+        # edge_tts 默认 connect_timeout=10 + max_retries=2：死代理要耗 20 多秒才报错，
+        # 期间用户干等。收紧到 6 秒 / 不重试，让「代理失效 → 改走直连」更快发生。
+        connect_timeout=PROXY_CONNECT_TIMEOUT if proxy else DIRECT_CONNECT_TIMEOUT,
+        max_retries=1,
     )
     buffer = bytearray()
     async for chunk in communicate.stream():
@@ -605,16 +737,39 @@ async def _synthesize_async(text: str, voice: str, rate: str, pitch: str) -> byt
     return bytes(buffer)
 
 
+def _is_network_error(exc: BaseException) -> bool:
+    """判断异常是否属于「链路/网络」类错误（值得换通道重试）。"""
+    lowered = (type(exc).__name__ + " " + str(exc)).lower()
+    return any(
+        token in lowered
+        for token in (
+            "timeout", "connect", "proxy", "dns", "ssl", "socket", "reset", "refused", "unreachable",
+        )
+    )
+
+
 def synthesize(text: str, voice: str, rate: str, pitch: str) -> bytes:
-    """调用 Edge TTS 合成音频；对网络抖动 / 偶发无音频做一次自动重试，提升可用性。"""
-    attempts = 2
+    """调用 Edge TTS 合成音频。
+
+    自愈策略（按顺序）：
+    1. 走当前选定的通道（代理优先）合成；
+    2. 若是网络类错误且当时走了代理 → 立刻用直连重试一次
+       （代理端口还开着不代表能真正转发长连接，直连常常反而可用）；
+    3. 直连也不行 → 按原逻辑再做一次整体重试，覆盖瞬时抖动。
+
+    代理失败时会通知代理管理器摘除该代理，后台重新探测可用通道。
+    """
     last_error: Optional[BaseException] = None
-    for attempt in range(attempts):
+
+    for attempt in range(2):
+        proxy = resolve_proxy()
         try:
-            # 22 秒为合成本身的超时，外层再多给 3 秒用于排队与取消。
+            # 走代理时整体超时给得更短：代理端口通不代表能真正转发，
+            # 卡死时要尽快切回直连，而不是让用户干等 20 多秒。
+            budget = PROXY_SYNTH_TIMEOUT if proxy else SYNTH_TIMEOUT
             audio = ASYNC.run(
-                lambda: _with_timeout(_synthesize_async(text, voice, rate, pitch), 22),
-                timeout=25,
+                lambda: _with_timeout(_synthesize_async(text, voice, rate, pitch, proxy), budget),
+                timeout=budget + 3,
             )
             if audio:
                 return audio
@@ -625,7 +780,21 @@ def synthesize(text: str, voice: str, rate: str, pitch: str) -> bytes:
             # 明显的参数 / 音色错误不重试，避免无意义等待
             if any(token in lowered for token in ("invalid", "unsupported", "not found", "400")):
                 break
-        if attempt < attempts - 1:
+            # 走了代理却因网络失败：摘除代理并立刻用直连再试一次。
+            # 这一步是可用性的关键：代理「端口通」不等于「能转发长连接」。
+            if proxy and _is_network_error(exc):
+                _demote_proxy(proxy)
+                try:
+                    audio = ASYNC.run(
+                        lambda: _with_timeout(_synthesize_async(text, voice, rate, pitch, None), SYNTH_TIMEOUT),
+                        timeout=SYNTH_TIMEOUT + 3,
+                    )
+                    if audio:
+                        return audio
+                    last_error = RuntimeError("No audio was received.")
+                except Exception as direct_exc:  # noqa: BLE001
+                    last_error = direct_exc
+        if attempt < 1:
             time.sleep(0.45)
     if last_error is not None:
         raise last_error
@@ -851,6 +1020,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
                     "version": VERSION,
                     "edge_tts": _EDGE_TTS_VERSION,
                     "python": sys.version.split()[0],
+                    "mode": "standalone" if IS_FROZEN else "source",
                     "port": PORT,
                     "uptime_s": round(time.time() - STARTED_AT, 1),
                     "cache": stats,
@@ -1027,6 +1197,10 @@ def print_banner(host: str, port: int) -> None:
     print("  ------------------------------------------------")
     print("  地址    http://{}:{}".format(host, port))
     print("  依赖    edge-tts {}".format(_EDGE_TTS_VERSION))
+    if IS_FROZEN:
+        print("  形态    单文件版（无需安装 Python）")
+    else:
+        print("  形态    源码版（Python {}）".format(sys.version.split()[0]))
     print("  代理    {}".format(PROXY or "直连"))
     print("  范围    仅监听本机，供「声译」Chrome 扩展调用")
     print("  停止    按 Ctrl+C")
@@ -1049,7 +1223,12 @@ def main(argv: Optional[list] = None) -> int:
     args = parser.parse_args(argv)
 
     if args.version:
-        print("shengyi-tts-bridge {} (edge-tts {})".format(VERSION, _EDGE_TTS_VERSION))
+        shape = "standalone" if IS_FROZEN else "source"
+        print(
+            "shengyi-tts-bridge {} (edge-tts {}, {}, python {})".format(
+                VERSION, _EDGE_TTS_VERSION, shape, sys.version.split()[0]
+            )
+        )
         return 0
 
     VERBOSE = bool(args.verbose)
@@ -1072,10 +1251,15 @@ def main(argv: Optional[list] = None) -> int:
         server = BridgeServer((args.host, PORT), BridgeHandler)
     except OSError as exc:
         if getattr(exc, "errno", None) in (48, 98, 10048):
+            restart_hint = (
+                "shengyi-tts-bridge --port 8766"
+                if IS_FROZEN
+                else "python3 bridge/server.py --port 8766"
+            )
             sys.stderr.write(
                 "\n[声译] 端口 {} 已被占用：可能语音桥已经在运行。\n"
                 "  可在终端执行  curl http://127.0.0.1:{}/health  检查；\n"
-                "  或换端口启动：python3 bridge/server.py --port 8766（并在扩展设置里同步修改地址）。\n\n".format(PORT, PORT)
+                "  或换端口启动：{}（并在扩展设置里同步修改地址）。\n\n".format(PORT, PORT, restart_hint)
             )
             return 1
         raise

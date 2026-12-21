@@ -1,0 +1,23 @@
+[project]
+name = "shengyi-tts-bridge"
+version = "1.0.0"
+description = "声译 · Edge TTS 本地语音桥（单文件可执行程序）"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "edge-tts>=7.0.0",
+    "aiohttp>=3.10",
+]
+
+# 构建单文件可执行程序所需的工具（PyInstaller 只在打包时用，不进运行时依赖）。
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.6",
+    "pyinstaller-hooks-contrib>=2024.6",
+]
+
+# 本项目本身不作为 Python 包分发：入口是 bridge/server.py，
+# 由 bridge/shengyi-tts-bridge.spec 直接喂给 PyInstaller。
+[tool.uv]
+package = false

@@ -19,9 +19,11 @@ mkdir -p "$DIST"
   -x "*.DS_Store" -x "__MACOSX/*" -x "*.pyc")
 
 # 完整工程包：排除 .git、缓存、截图与既有产物
+# （保留 bridge/uv.lock，保证依赖版本可复现）
 zip -q -r "$DIST/shengyi-complete-$VERSION.zip" \
   README.md package.json extension bridge docs scripts tests preview \
-  -x "*.DS_Store" -x "__MACOSX/*" -x "*/__pycache__/*" -x "*.pyc" -x "*/node_modules/*"
+  -x "*.DS_Store" -x "__MACOSX/*" -x "*/__pycache__/*" -x "*.pyc" -x "*/node_modules/*" \
+  -x "*/.venv/*"
 
 echo "[声译] 打包完成 v$VERSION"
 ls -lh "$DIST"

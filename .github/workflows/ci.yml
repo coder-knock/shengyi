@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.9', '3.11', '3.12']
+        python: ['3.10', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
 
@@ -54,6 +54,30 @@ jobs:
           python3 -m pip install --upgrade pip
           python3 -m pip install -r bridge/requirements.txt
           python3 tests/test_bridge.py
+
+  bridge-standalone:
+    name: 单文件语音桥构建校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: 构建单文件可执行程序
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          bash scripts/build-bridge.sh
+
+      - name: 校验产物可独立运行
+        run: |
+          test -x dist/shengyi-tts-bridge
+          ./dist/shengyi-tts-bridge --version
+          # 单文件版必须自带 CA 根证书，否则 HTTPS 握手会在运行时才失败
+          ./dist/shengyi-tts-bridge --version | grep -q "standalone"
+          echo "单文件构建校验通过"
 
   lint:
     name: 语法与清单检查

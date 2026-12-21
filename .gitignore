@@ -5,6 +5,10 @@
 __pycache__/
 *.py[cod]
 
+# uv 虚拟环境与 PyInstaller 中间产物
+/bridge/.venv/
+/.build/
+
 # 打包产物（由源码重新生成）
 *.zip
 /dist/

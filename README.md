@@ -25,17 +25,37 @@
 
 ### 1.1 启动本地语音服务
 
+语音桥有两种形态，功能完全一致：
+
+| 形态 | 适合谁 | 怎么做 |
+| --- | --- | --- |
+| **单文件版**（推荐） | 不想装 Python | 下载 `dist/shengyi-tts-bridge`（Windows 为 `.exe`），双击运行 |
+| **源码版** | 想改代码、跟开发 | 装依赖后 `python3 bridge/server.py` |
+
+**单文件版**（零依赖，约 11 MB）：
+
+```bash
+bash scripts/build-bridge.sh     # 需要 uv：curl -LsSf https://astral.sh/uv/install.sh | sh
+./dist/shengyi-tts-bridge
+```
+
+**源码版**：
+
+```bash
+# uv（推荐，版本由 uv.lock 锁定）
+uv sync --project bridge
+
+# 或 pip
+python3 -m pip install -r bridge/requirements.txt
+```
+
 在项目目录双击 `scripts/start-bridge.command`（macOS），或在终端执行：
 
 ```bash
 ./scripts/start-bridge.sh
 ```
 
-保持终端窗口开启。首次使用需要 Python 3.9+ 与 `edge-tts`：
-
-```bash
-python3 -m pip install -r bridge/requirements.txt
-```
+启动脚本会**优先使用已构建的单文件程序**，没有才回落到源码版的 Python 解释器。
 
 > 若报 `缺少依赖 edge-tts`，多半是 `python3` 指向的解释器与装依赖的那个不是同一个。
 > 用下面这行确认到底哪个解释器装了 `edge-tts`：
@@ -60,13 +80,16 @@ python3 -m pip install -r bridge/requirements.txt
 也可手动指定：
 
 ```bash
-python3 bridge/server.py --proxy http://127.0.0.1:7890   # 指定代理
-python3 bridge/server.py --proxy none                     # 强制直连
-SHENGYI_TTS_PROXY=http://127.0.0.1:7890 python3 bridge/server.py   # 环境变量指定
+./dist/shengyi-tts-bridge --proxy http://127.0.0.1:7890   # 指定代理
+./dist/shengyi-tts-bridge --proxy none                     # 强制直连
+SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变量指定
 ```
 
 若横幅显示「代理 直连」但合成报错，多半是代理软件没开「系统代理」开关，或端口不对，
 用 `--proxy` 手动指定实际端口即可。
+
+**代理中途失效也能自愈**：代理端口能连 ≠ 能真正转发长连接。桥在运行中检测到代理失效时，
+会立刻改走直连并在后台重新探测其他代理——直连可用总比整条朗读链路瘫掉好。
 
 ### 1.2 加载扩展
 
@@ -183,7 +206,8 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 python3 bridge/server.py   # 环境变�
   - `waiting` 状态在侧边栏显示「预存暂时中断：…；正在自动重试（第 n 次），已缓存 x / y」，按钮变为「立即重试」，进度保留（不再直接显示「预存中断」）；原文朗读条显示「重试中 n/5」；
   - Service Worker 运行期每 20 秒调用扩展 API 保活并创建 `alarms` 心跳（`vb-prefetch-keepalive` / `vb-prefetch-retry`）；SW 被回收后由 alarms / 消息唤醒续跑；等待重试时记录新的 `bridgeUrl` 便于修复后立即恢复；
   - **毒丸片段隔离**：只要同一批里有片段合成成功，就说明服务本身可用——此时反复失败（连续 3 批）或返回不可重试错误（400/401/403/404/413/422）的片段只会被单独跳过并记录原因，其余片段继续合成，不再因为一个坏片段把整篇拖成「预存中断」；只有语音桥离线 / 网络异常 / 限流这类**系统性**故障才进入 `waiting` 退避；
-  - 本地语音桥 `synthesize()` 对网络抖动 / 偶发无音频自动重试一次（约 450ms 间隔），明显参数错误不重试；单次超时 22s，客户端 28s；同一段文本的并发请求只真正合成一次（预朗诵与播放撞车时不重复打接口），同时合成上限 4 路，避免并发过高被微软限流。
+  - 本地语音桥 `synthesize()` 对网络抖动 / 偶发无音频自动重试一次（约 450ms 间隔），明显参数错误不重试；单次超时直连 22s / 走代理 10s，客户端 28s；同一段文本的并发请求只真正合成一次（预朗诵与播放撞车时不重复打接口），同时合成上限 4 路，避免并发过高被微软限流。
+  - **代理自愈**：代理端口通 ≠ 能真正转发长连接。走代理失败且判定为网络错误时，桥立刻改走直连重试（实测自愈耗时从 26s 降到 12s）；自动探测到的代理失效会被摘除并在后台重新探测其他代理，之后请求直接走直连（约 3s）；显式 `--proxy` 不自动摘除，只在单次请求内回退。
 - **分段与可停止**：进度按批次更新（如 `4 / 8 段`），侧边栏可点「停止预朗诵」，朗读条显示「预存 x/y」/「重试中 n/5」；停止后保留已缓存内容，按钮变为「继续预朗诵」。
 - **缓存键与写入**：`音色 | Edge 语速 | 文本长度 | 文本双哈希`；正常播放、音乐预取、后台预朗诵、Notion 附语音都会写入 `shengyi-audio-v1` IndexedDB（上限 500 条 / 60 MB，最久未用淘汰；设置 → 通用可查看条数 / 体积、一键清空）。Offscreen、侧边栏与 Service Worker 共用同一份 IndexedDB。
 - **读取顺序**：内存 LRU（侧边栏 12 段 / Offscreen 10 段）→ IndexedDB → 本地语音桥；命中 IndexedDB 时不访问语音桥，断网或关闭 Python 终端后仍可播放已缓存内容。
@@ -336,9 +360,12 @@ shengyi/
 │   ├── welcome/                    # 首次安装指南页与示例文章
 │   ├── styles/theme.css
 │   └── icons/                      # 16 / 48 / 128 PNG
-├── bridge/                         # Edge TTS 本地语音桥（仅标准库 + edge-tts：自动重试、并发合并、并发上限）
-├── scripts/                        # start-bridge.command / start-bridge.sh / build-preview.py / package.sh / publish-wiki.sh
-├── tests/                          # run-tests.mjs（52 项）/ test_bridge.py（26 项）/ fixtures
+├── bridge/                         # Edge TTS 本地语音桥（标准库 + edge-tts/aiohttp：并发合并、并发上限、代理自愈）
+│   ├── server.py                   # 语音桥唯一实现（源码版与单文件版共用）
+│   ├── pyproject.toml              # uv 依赖声明（运行时 + dev 工具链）
+│   └── shengyi-tts-bridge.spec     # PyInstaller 打包规则（收集 CA 证书、aiohttp 子模块）
+├── scripts/                        # start-bridge / build-bridge / build-preview / package / build-site / publish-wiki / verify-bridge
+├── tests/                          # run-tests.mjs（52 项）/ test_bridge.py（33 项）/ fixtures
 ├── .github/                        # CI 工作流、Issue / PR 模板、SECURITY
 ├── LICENSE                         # MIT 协议
 ├── CONTRIBUTING.md                 # 贡献指南（分支 / 提交规范 / PR 流程 / 测试写法）
@@ -361,14 +388,16 @@ shengyi/
 本扩展不需要构建，改完文件后在 `chrome://extensions` 点刷新即可。
 
 ```bash
-npm run test:all          # 全部测试：52 项逻辑 + 2 项品牌 + 26 项语音桥
+npm run test:all          # 全部测试：52 项逻辑 + 2 项品牌 + 33 项语音桥
 npm run test              # 仅扩展逻辑与品牌测试
 npm run test:bridge       # 仅语音桥测试
 
 npm run preview           # 重新生成 preview/panel-preview.html 并启动 8090 静态服务
 npm run package           # 打包 dist/shengyi-extension-<版本>.zip 与 shengyi-complete-<版本>.zip
 bash scripts/publish-wiki.sh --push   # 把 docs/wiki/ 同步到 GitHub Wiki（需先在浏览器建过首个页面）
-npm run bridge            # 启动本地语音桥（等价于 python3 bridge/server.py）
+npm run bridge            # 启动本地语音桥（优先单文件版，回落 Python 源码版）
+npm run bridge:build      # 构建单文件语音桥（uv + PyInstaller → dist/shengyi-tts-bridge）
+npm run bridge:verify     # 端到端验收语音桥（健康 / 音色 / 真实合成 / 并发合并）
 
 # 也可以直接运行（无需 npm）
 node tests/run-tests.mjs
