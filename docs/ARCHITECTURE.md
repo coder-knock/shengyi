@@ -149,7 +149,7 @@
 
 - **单段重试**：每段内部最多 3 次尝试，退避 `700ms → 1800ms`；成功即写入 IndexedDB 并标记 `completed`。
 - **等待恢复（永不到顶）**：批失败后先走秒级快档 `3s → 8s → 18s → 35s → 55s`（5 轮），之后转入分钟级慢档 `2min → 5min → 10min` 并循环使用。旧实现只有 5 档，第 6 次失败即置 `error` 终态，而 `error` 任务在 `resumePrefetch()` / `handlePrefetchAlarm()` 里都不会被捡起 —— 这正是「预存中断无法恢复」的根因。现在 `waiting` 不会自然变成 `error`，任务始终保留自己恢复的可能。
-- **退避到点先探活**：`resumeWaitingJob()` 在恢复前先 `GET {bridgeUrl}/health`（2.5 秒超时）。桥在线 → 立即恢复合成，省掉一个完整退避周期的空等；桥仍离线 → 保持 `waiting`，继续按节奏探。
+- **等待期间持续探活**：退避节奏最慢会到 10 分钟一次，但「语音桥什么时候启动」不可预测 —— 等待期间另开固定 5 秒节奏的 `GET {bridgeUrl}/health` 探活（2.5 秒超时，开销远小于一次完整合成）。探活发现桥在线 → 立即走 `resumeWaitingJob({ immediate: true })` 恢复合成；桥仍离线 → 保持 `waiting`，继续按退避节奏探。实测：旧版桥恢复后永不恢复（`error` 终态），新版 **5 秒内**自动续上。
 - **等待定时器不被重置**：`scheduleWaitingResume()` 在目标时间点未变时**保持原定时器**。侧边栏会周期性发 `VB_PREFETCH_GET`，每次都会走到这里；旧实现每次都先 `clearWaitingTimer()` 再重建，而它会连带清掉 `RETRY_ALARM`，于是 `setTimeout` 被不断重置、永远等不到触发点（`chrome.alarms` 也被推到 15 秒后反复重建）—— 侧边栏开着时恢复彻底失效。现在用 `waitingTargetAt` 判断是否需要重新调度。
 - **毒丸片段隔离**（`planBatchOutcome()`，纯函数可单测）：先区分「系统性故障」（`BRIDGE_OFFLINE` / `TTS_TIMEOUT` / `TTS_NETWORK` / `TTS_BLOCKED` / 408 / 429 / 网络错误消息）与「片段级故障」（400 系列参数错误、`TTS_NO_AUDIO`、`TTS_FAILED`）。
   - **系统性故障优先**：只要本批出现过系统性错误**且本批没有任何成功**，就整批退避 —— 旧实现在「同批混有片段级错误」时会走片段分支、丢弃网络错误，把内容误判成毒丸逐段丢弃。
