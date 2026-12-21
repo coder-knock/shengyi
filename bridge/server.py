@@ -17,6 +17,7 @@ import json
 import os
 import re
 import socket
+import urllib.parse
 import subprocess
 import sys
 import threading
@@ -83,6 +84,10 @@ _INFLIGHT_RESULTS: "Dict[str, Tuple[Optional[bytes], Optional[BaseException]]]" 
 # 选第一个真正能拿到音频字节的。
 PROXY: Optional[str] = None
 _PROXY_RESOLVED = False
+# 代理探测在后台线程里进行，用这个事件通知主线程结果就绪。
+_PROXY_EVENT = threading.Event()
+# 主线程最多为代理探测等待多久（秒）。超时则先用直连，不让首次合成被完全阻塞。
+_PROXY_WAIT_MAX = 3.0
 
 
 def _normalize_proxy(value: str) -> str:
@@ -199,11 +204,34 @@ def _probe_candidates() -> list:
     return out
 
 
+def _proxy_reachable(proxy: Optional[str], timeout: float = 0.4) -> bool:
+    """快速判断代理端口是否可连。
+
+    这只是「粗筛」：端口通不等于能真正转发语音合成的数据帧，
+    所以它只用于把明显不可用的候选快速排除，避免把宝贵的启动时间
+    浪费在必然失败的完整合成验证上。
+    """
+    if not proxy:
+        return False
+    url = proxy.replace("socks5h://", "socks5://")
+    parsed = urllib.parse.urlparse(url if "//" in url else "//" + url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (1080 if parsed.scheme.startswith("socks") else 80)
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _proxy_works(proxy: Optional[str]) -> bool:
     """实测该代理能否真正完成一次语音合成。
 
     不能只看握手：有的代理能完成 TLS + WebSocket 升级（服务端返回 403），
     却会在后续数据帧上把连接掐断。只有真正拿到音频字节才算可用。
+
+    代价较高（一次完整合成约 2~15 秒），所以只在后台探测线程里调用，
+    绝不放在服务启动路径上。
     """
     import asyncio as _asyncio
 
@@ -225,22 +253,52 @@ def _proxy_works(proxy: Optional[str]) -> bool:
         return False
 
 
+def _probe_proxy_background() -> None:
+    """后台线程：逐个验证候选代理，选出第一个真正可用的。
+
+    设计要点：
+    - 先用廉价的 TCP 粗筛排除掉不可连的候选；
+    - 只有粗筛通过的候选才做昂贵的完整合成验证；
+    - 全部在守护线程里跑，服务启动不等待它。
+    """
+    global PROXY, _PROXY_RESOLVED
+    if _PROXY_RESOLVED:
+        return
+    chosen = None
+    for candidate in _probe_candidates():
+        if not _proxy_reachable(candidate):
+            continue
+        if _proxy_works(candidate):
+            chosen = candidate
+            break
+    PROXY = chosen
+    _PROXY_RESOLVED = True
+    _PROXY_EVENT.set()
+    if VERBOSE:
+        sys.stderr.write(
+            "[proxy] 使用代理：{}\n".format(chosen) if chosen else "[proxy] 未找到可用代理，尝试直连\n"
+        )
+
+
 def resolve_proxy() -> Optional[str]:
-    """返回本次进程使用的代理地址，None 表示直连。结果只探测一次并缓存。"""
+    """返回本次进程使用的代理地址，None 表示直连。
+
+    若后台探测尚未完成，最多等待 _PROXY_WAIT_MAX 秒；超时则先用直连，
+    让首次合成不至于被代理探测完全阻塞（后台线程随后会纠正结果）。
+    """
     global PROXY, _PROXY_RESOLVED
     if not _PROXY_RESOLVED:
-        chosen = None
-        for candidate in _probe_candidates():
-            if _proxy_works(candidate):
-                chosen = candidate
-                break
-        PROXY = chosen
-        _PROXY_RESOLVED = True
-        if VERBOSE:
-            sys.stderr.write(
-                "[proxy] 使用代理：{}\n".format(chosen) if chosen else "[proxy] 未找到可用代理，尝试直连\n"
-            )
+        _PROXY_EVENT.wait(timeout=_PROXY_WAIT_MAX)
     return PROXY
+
+
+def start_proxy_probe() -> None:
+    """启动后台代理探测线程（服务启动时调用，不阻塞启动）。"""
+    if _PROXY_RESOLVED:
+        return
+    thread = threading.Thread(target=_probe_proxy_background, name="proxy-probe", daemon=True)
+    thread.start()
+
 
 
 def set_proxy(value: Optional[str]) -> None:
@@ -256,6 +314,8 @@ def set_proxy(value: Optional[str]) -> None:
         elif not value.startswith(("http://", "https://", "socks5://", "socks5h://")):
             value = "http://" + value
     PROXY = value or None
+    _PROXY_RESOLVED = True
+    _PROXY_EVENT.set()
     _PROXY_RESOLVED = True
 
 
@@ -776,7 +836,9 @@ def main(argv: Optional[list] = None) -> int:
     elif args.proxy:
         set_proxy(args.proxy)
     else:
-        resolve_proxy()
+        # 代理探测放到后台线程：完整合成验证一次要 2~15 秒，
+        # 放在启动路径上会让「启动语音桥」看起来像卡住了。
+        start_proxy_probe()
     if args.host not in ("127.0.0.1", "localhost"):
         sys.stderr.write("[声译] 为安全起见，只允许监听 127.0.0.1 或 localhost。\n")
         return 2

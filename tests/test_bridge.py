@@ -81,6 +81,84 @@ class BridgeUnitTests(unittest.TestCase):
         self.assertEqual(bridge.friendly_tts_error(OSError("Cannot connect to host"))[0], "TTS_NETWORK")
 
 
+class BridgeProxyProbeTests(unittest.TestCase):
+    """代理探测：必须廉价粗筛 + 后台执行，绝不阻塞服务启动。"""
+
+    def setUp(self):
+        self._saved = (bridge.PROXY, bridge._PROXY_RESOLVED, bridge._PROXY_WAIT_MAX)
+        bridge.PROXY = None
+        bridge._PROXY_RESOLVED = False
+        bridge._PROXY_EVENT.clear()
+        bridge._PROXY_WAIT_MAX = 3.0
+
+    def tearDown(self):
+        bridge.PROXY, bridge._PROXY_RESOLVED, bridge._PROXY_WAIT_MAX = self._saved
+        bridge._PROXY_EVENT.clear()
+
+    def test_reachable_filters_dead_ports_fast(self):
+        # 没人监听的端口应被廉价粗筛直接排除
+        self.assertFalse(bridge._proxy_reachable("http://127.0.0.1:59999", timeout=0.1))
+        # 无代理地址视为不可达
+        self.assertFalse(bridge._proxy_reachable(None))
+
+    def test_reachable_accepts_listening_socket(self):
+        import socket as _socket
+
+        srv = _socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        try:
+            self.assertTrue(bridge._proxy_reachable(f"http://127.0.0.1:{port}", timeout=0.5))
+        finally:
+            srv.close()
+
+    def test_resolve_proxy_does_not_block_when_unresolved(self):
+        # 探测未完成时，最多等待 _PROXY_WAIT_MAX 秒就返回，且不抛异常
+        bridge._PROXY_WAIT_MAX = 0.2
+        t0 = time.perf_counter()
+        result = bridge.resolve_proxy()
+        elapsed = time.perf_counter() - t0
+        self.assertIsNone(result)
+        self.assertLess(elapsed, 1.5, "resolve_proxy 不应长时间阻塞")
+
+    def test_background_probe_selects_first_working_candidate(self):
+        # 假造候选：第一个端口不通，第二个「可用」
+        import socket as _socket
+
+        srv = _socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        good_port = srv.getsockname()[1]
+        candidates = ["http://127.0.0.1:59998", f"http://127.0.0.1:{good_port}"]
+        calls = []
+
+        def fake_works(proxy):
+            calls.append(proxy)
+            return proxy == f"http://127.0.0.1:{good_port}"
+
+        saved_candidates = bridge._probe_candidates
+        saved_works = bridge._proxy_works
+        bridge._probe_candidates = lambda: list(candidates)
+        bridge._proxy_works = fake_works
+        try:
+            bridge._probe_proxy_background()
+            self.assertEqual(bridge.PROXY, f"http://127.0.0.1:{good_port}")
+            # 不可达的候选不应进入昂贵的完整合成验证
+            self.assertEqual(calls, [f"http://127.0.0.1:{good_port}"])
+            self.assertTrue(bridge._PROXY_EVENT.is_set())
+        finally:
+            bridge._probe_candidates = saved_candidates
+            bridge._proxy_works = saved_works
+            srv.close()
+
+    def test_set_proxy_marks_resolved_without_probing(self):
+        bridge.set_proxy("http://127.0.0.1:12345")
+        self.assertEqual(bridge.PROXY, "http://127.0.0.1:12345")
+        self.assertTrue(bridge._PROXY_RESOLVED)
+        self.assertTrue(bridge._PROXY_EVENT.is_set())
+
+
 class BridgeCoalescingTests(unittest.TestCase):
     """并发合并与并发上限：避免同一段被重复合成、避免并发过高被微软限流。"""
 
