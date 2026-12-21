@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="560" viewBox="0 0 1400 560">
+<g transform="scale(1.167 .89)"><defs>
+<radialGradient id="air" cx=".78" cy=".43" r=".63"><stop stop-color="#103969"/><stop offset=".55" stop-color="#091d39"/><stop offset="1" stop-color="#050d19"/></radialGradient>
+<linearGradient id="signal" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="465"><stop stop-color="#c4ffff"/><stop offset=".43" stop-color="#46f5ff"/><stop offset="1" stop-color="#2d52e6"/></linearGradient>
+</defs><rect x="-50" y="-150" width="1360" height="940" fill="url(#air)"/><g stroke="url(#signal)" stroke-width="5" stroke-linecap="round"><path d="M660 353.1v38.2" opacity="0.35"/>
+<path d="M670 356.4v30.9" opacity="0.36"/>
+<path d="M680 358.2v25.2" opacity="0.36"/>
+<path d="M690 358.3v21.9" opacity="0.36"/>
+<path d="M700 356.2v21.7" opacity="0.37"/>
+<path d="M710 351.8v25.0" opacity="0.37"/>
+<path d="M720 345.1v31.9" opacity="0.38"/>
+<path d="M730 336.2v42.2" opacity="0.39"/>
+<path d="M740 325.2v55.5" opacity="0.40"/>
+<path d="M750 312.7v71.1" opacity="0.42"/>
+<path d="M760 299.3v87.7" opacity="0.43"/>
+<path d="M770 285.7v103.8" opacity="0.45"/>
+<path d="M780 272.9v117.7" opacity="0.48"/>
+<path d="M790 261.9v127.4" opacity="0.51"/>
+<path d="M800 253.7v131.2" opacity="0.54"/>
+<path d="M810 248.8v128.0" opacity="0.57"/>
+<path d="M820 247.4v117.7" opacity="0.61"/>
+<path d="M830 248.8v101.6" opacity="0.65"/>
+<path d="M840 251.7v82.6" opacity="0.69"/>
+<path d="M850 254.0v64.8" opacity="0.74"/>
+<path d="M860 253.5v53.2" opacity="0.78"/>
+<path d="M870 247.8v52.2" opacity="0.82"/>
+<path d="M880 235.3v65.4" opacity="0.86"/>
+<path d="M890 215.4v93.8" opacity="0.90"/>
+<path d="M900 189.2v135.7" opacity="0.93"/>
+<path d="M910 159.0v186.5" opacity="0.96"/>
+<path d="M920 128.2v239.3" opacity="0.98"/>
+<path d="M930 100.9v286.0" opacity="0.99"/>
+<path d="M940 80.8v319.3" opacity="1.00"/>
+<path d="M950 70.7v333.7" opacity="1.00"/>
+<path d="M960 71.8v327.0" opacity="0.99"/>
+<path d="M970 83.4v300.3" opacity="0.97"/>
+<path d="M980 103.3v258.2" opacity="0.94"/>
+<path d="M990 128.1v207.4" opacity="0.91"/>
+<path d="M1000 154.0v155.5" opacity="0.88"/>
+<path d="M1010 177.6v109.5" opacity="0.84"/>
+<path d="M1020 196.2v74.3" opacity="0.80"/>
+<path d="M1030 208.7v52.6" opacity="0.75"/>
+<path d="M1040 214.9v44.4" opacity="0.71"/>
+<path d="M1050 216.0v47.4" opacity="0.67"/>
+<path d="M1060 213.7v58.0" opacity="0.63"/>
+<path d="M1070 209.9v72.2" opacity="0.59"/>
+<path d="M1080 206.5v86.4" opacity="0.55"/>
+<path d="M1090 204.9v97.6" opacity="0.52"/>
+<path d="M1100 205.7v104.1" opacity="0.49"/>
+<path d="M1110 209.4v105.5" opacity="0.46"/>
+<path d="M1120 215.6v101.8" opacity="0.44"/>
+<path d="M1130 223.9v94.1" opacity="0.42"/>
+<path d="M1140 233.7v83.5" opacity="0.41"/>
+<path d="M1150 244.2v71.2" opacity="0.39"/>
+<path d="M1160 254.8v58.5" opacity="0.38"/>
+<path d="M1170 264.8v46.4" opacity="0.38"/>
+<path d="M1180 273.8v36.0" opacity="0.37"/>
+<path d="M1190 281.3v28.0" opacity="0.36"/>
+<path d="M1200 286.9v22.8" opacity="0.36"/>
+<path d="M1210 290.6v20.8" opacity="0.36"/>
+<path d="M1220 292.3v22.0" opacity="0.36"/>
+<path d="M1230 292.1v26.0" opacity="0.35"/>
+<path d="M1240 290.2v32.2" opacity="0.35"/>
+<path d="M1250 287.2v39.8" opacity="0.35"/>
+<path d="M1260 283.4v47.7" opacity="0.35"/></g></g><g transform="translate(82 69) scale(0.703125)">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#14335d"/><stop offset=".58" stop-color="#081932"/><stop offset="1" stop-color="#040c19"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#92fbff"/><stop offset=".48" stop-color="#16dfff"/><stop offset="1" stop-color="#3683ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="29" fill="url(#tile)"/>
+  <path d="M24 31Q24 24 31 24H41V104H31Q24 104 24 97Z" fill="url(#ink)"/>
+  <path d="M41 53 66 27Q69 24 73 24H88L52 64 88 104H73Q69 104 66 101L41 75Z" fill="url(#ink)"/>
+  <path d="M52 64 88 104H73Q69 104 66 101L41 75V67Z" fill="#2d52e6"/>
+  <path d="M77 56Q83 64 77 72M89 46Q102 64 89 82M101 36Q121 64 101 92" fill="none" stroke="#58edff" stroke-width="7" stroke-linecap="round"/>
+</g><text x="198" y="133" font-size="51" fill="#f5fbff" font-weight="700" font-family="Noto Sans SC, PingFang SC, Hiragino Sans GB, sans-serif">拿客声译</text><text x="78" y="322" font-size="94" fill="#f5fbff" font-weight="700" font-family="Noto Sans SC, PingFang SC, Hiragino Sans GB, sans-serif">听原文，看译文</text><text x="84" y="431" font-size="34" fill="#59edff" font-weight="500" font-family="Noto Sans SC, PingFang SC, Hiragino Sans GB, sans-serif">逐句高亮    /    后台预存    /    英语词卡</text>
+</svg>

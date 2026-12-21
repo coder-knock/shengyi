@@ -82,6 +82,11 @@
           <span class="status-dot" aria-hidden="true"></span>
           <span id="bridge-status-text">语音服务检查中</span>
         </button>
+        <button type="button" class="icon-btn" id="focus-reader" aria-pressed="false" aria-label="专注阅读" title="专注阅读" aria-controls="main-scroll" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+            <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M8 10h8m-8 4h5"/>
+          </svg>
+        </button>
         <button type="button" id="open-settings" class="icon-btn" aria-label="打开设置" title="设置">
           <svg aria-hidden="true"><use href="#i-sliders"/></svg>
         </button>
@@ -152,7 +157,7 @@
               <span id="translate-progress-text">正在翻译…</span>
               <span id="translate-progress-count"></span>
             </div>
-            <progress id="translate-progress-bar" class="native-progress" max="100" value="0"></progress>
+            <progress id="translate-progress-bar" aria-label="翻译进度" class="native-progress" max="100" value="0"></progress>
             <div class="progress-actions">
               <span id="translate-download-hint" class="field-hint" hidden></span>
               <button type="button" id="cancel-translate-btn" class="btn ghost small">取消翻译</button>
@@ -188,7 +193,7 @@
             <span class="preload-hint" id="preload-hint">按当前音色与语速提前合成，之后点播放直接出声。</span>
           </div>
           <div class="preload-progress" id="preload-progress" hidden>
-            <progress id="preload-progress-bar" class="native-progress" max="100" value="0"></progress>
+            <progress id="preload-progress-bar" aria-label="预朗诵进度" class="native-progress" max="100" value="0"></progress>
             <span id="preload-progress-count" class="preload-progress-count">0 / 0 段</span>
             <button type="button" id="preload-stop-btn" class="text-btn">停止预朗诵</button>
           </div>
@@ -200,7 +205,7 @@
       <section class="reader-section" aria-label="朗读稿">
         <div class="reader-head">
           <div class="reader-head-title">
-            <span class="eyebrow">READER</span>
+            <span class="reader-stripe" aria-hidden="true"></span>
             <span id="reader-count-label">朗读稿</span>
           </div>
           <div class="reader-head-side">
@@ -315,7 +320,7 @@
               <input id="bridge-url-input" class="input" type="url" inputmode="url" placeholder="http://127.0.0.1:8765" autocomplete="off" spellcheck="false">
               <button type="button" id="test-bridge-btn" class="btn ghost small">测试连接</button>
             </div>
-            <p class="field-hint">由项目里的 <code>scripts/start-bridge.command</code> 启动，只在本机运行。</p>
+            <p class="field-hint">由项目里的 <code>scripts/start-bridge.command</code> 启动，通过本地语音桥连接微软在线语音服务。</p>
             <div id="bridge-test-result" class="inline-notice info" hidden></div>
           </div>
 

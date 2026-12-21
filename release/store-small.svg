@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="280" viewBox="0 0 440 280">
+<defs>
+<radialGradient id="air" cx=".78" cy=".43" r=".63"><stop stop-color="#103969"/><stop offset=".55" stop-color="#091d39"/><stop offset="1" stop-color="#050d19"/></radialGradient>
+<linearGradient id="signal" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="465"><stop stop-color="#c4ffff"/><stop offset=".43" stop-color="#46f5ff"/><stop offset="1" stop-color="#2d52e6"/></linearGradient>
+</defs><rect x="-50" y="-150" width="1360" height="940" fill="url(#air)"/><g transform="translate(32 32) scale(0.640625)">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#14335d"/><stop offset=".58" stop-color="#081932"/><stop offset="1" stop-color="#040c19"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#92fbff"/><stop offset=".48" stop-color="#16dfff"/><stop offset="1" stop-color="#3683ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="29" fill="url(#tile)"/>
+  <path d="M24 31Q24 24 31 24H41V104H31Q24 104 24 97Z" fill="url(#ink)"/>
+  <path d="M41 53 66 27Q69 24 73 24H88L52 64 88 104H73Q69 104 66 101L41 75Z" fill="url(#ink)"/>
+  <path d="M52 64 88 104H73Q69 104 66 101L41 75V67Z" fill="#2d52e6"/>
+  <path d="M77 56Q83 64 77 72M89 46Q102 64 89 82M101 36Q121 64 101 92" fill="none" stroke="#58edff" stroke-width="7" stroke-linecap="round"/>
+</g><text x="135" y="89" font-size="43" fill="#f5fbff" font-weight="700" font-family="Noto Sans SC, PingFang SC, Hiragino Sans GB, sans-serif">拿客声译</text><text x="30" y="183" font-size="38" fill="#59edff" font-weight="700" font-family="Noto Sans SC, PingFang SC, Hiragino Sans GB, sans-serif">听原文，看译文</text><text x="33" y="235" font-size="20" fill="#c7d9e9" font-weight="500" font-family="Noto Sans SC, PingFang SC, Hiragino Sans GB, sans-serif">网页朗读与双语对照</text>
+</svg>

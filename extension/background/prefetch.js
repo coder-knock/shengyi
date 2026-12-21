@@ -182,15 +182,14 @@ const completedSets = new WeakMap();
 const skippedSets = new WeakMap();
 const deferredSets = new WeakMap();
 
+// 片段键只追加或整体替换。替换时数组引用变化，重建对应集合。
 function setFor(cache, job, list) {
-  let set = cache.get(job);
-  // 长度相同不代表内容相同：复活片段时会被删元素，长度不变但集合已变。
-  // 所以额外比对长度 + 元素是否都还在集合里。
-  if (!set || set.size !== list.length || list.some((key) => !set.has(key))) {
-    set = new Set(list);
-    cache.set(job, set);
+  let entry = cache.get(job);
+  if (!entry || entry.list !== list || entry.keys.size !== list.length) {
+    entry = { list, keys: new Set(list) };
+    cache.set(job, entry);
   }
-  return set;
+  return entry.keys;
 }
 
 function completedSet(job) {
@@ -434,30 +433,21 @@ function skipItem(job, item, error, permanent = false) {
  * 服务恢复后，把「暂时挂起」的片段放回待办队列重新尝试。
  *
  * 这些片段之前是因为服务不健康被判定为疑似毒丸才挂起的，
- * 服务既然已经恢复（这一批有成功），就说明它们很可能只是被连累了。
+ * 服务既然已经恢复（探活成功或用户手动重试），就说明它们很可能只是被连累了。
  *
  * 每个片段只给这一次「第二机会」：复活后再次失败就判定为真正的毒丸，永久跳过。
  * 这样既能救回被误判的片段，又不会让真毒丸无限重试拖住整篇。
  */
 function reviveDeferredItems(job) {
   if (!job.deferred.length) return 0;
-  const skipped = skippedSet(job);
   const deferred = deferredSet(job);
-  const revived = [];
-  job.deferred = job.deferred.filter((key) => {
-    if (!skipped.has(key)) return false; // 已被永久跳过，不再复活
-    revived.push(key);
-    return false;
-  });
-  if (!revived.length) return 0;
-  revived.forEach((key) => {
-    skipped.delete(key);
-    deferred.delete(key);
-    // 失败计数一并清零：重新给它机会时不该带着旧账本。
-    if (job.failCounts[key]) delete job.failCounts[key];
-  });
-  job.skipped = job.skipped.filter((key) => !revived.includes(key));
-  job.revived = (job.revived || []).concat(revived);
+  const revived = job.skipped.filter((key) => deferred.has(key));
+  job.skipped = job.skipped.filter((key) => !deferred.has(key));
+  job.deferred = [];
+  for (const key of revived) delete job.failCounts[key];
+  job.revived.push(...revived);
+  job.cursor = 0;
+  if (!job.skipped.length) job.skipNotes = [];
   return revived.length;
 }
 
@@ -519,23 +509,23 @@ export function planBatchOutcome({
   return { systemic: failure, skip: [], counts };
 }
 
+const itemIndexes = new WeakMap();
+
 function pickBatch(job) {
   const done = completedSet(job);
   const skipped = skippedSet(job);
-  const deferred = deferredSet(job);
-  // 暂时挂起的片段要重新参与批次（服务恢复后给它们第二机会）；
-  // 永久跳过的片段才真正退出队列。
-  const isAvailable = (key) => !done.has(key) && (!skipped.has(key) || deferred.has(key));
-  const pendingByKey = new Map();
-  job.items.forEach((item) => {
-    if (isAvailable(item.key)) pendingByKey.set(item.key, item);
-  });
-  if (!pendingByKey.size) return [];
+  const isAvailable = (key) => !done.has(key) && !skipped.has(key);
+  // 正常顺序播放只从游标取一批。仅加速播放时才需要按键查找。
+  let byKey = itemIndexes.get(job);
+  if (job.urgent.length && !byKey) {
+    byKey = new Map(job.items.map((item) => [item.key, item]));
+    itemIndexes.set(job, byKey);
+  }
 
   const batch = [];
   for (const key of job.urgent) {
     if (batch.length >= BATCH_SIZE) break;
-    const item = pendingByKey.get(key);
+    const item = isAvailable(key) && byKey.get(key);
     if (item && !batch.includes(item)) batch.push(item);
   }
   for (let i = job.cursor; i < job.items.length && batch.length < BATCH_SIZE; i += 1) {
@@ -576,7 +566,7 @@ function startWaitingProbe(job) {
       return;
     }
     probeBridge(job).then((alive) => {
-      if (!alive) return;
+      if (!alive || activeJob !== job || job.status !== 'waiting') return;
       // 桥回来了：立刻恢复，不必等退避到期。
       clearWaitingProbe();
       resumeWaitingJob(job.id, { immediate: true }).catch(() => {});
@@ -675,6 +665,8 @@ async function resumeWaitingJob(jobId, { immediate = false } = {}) {
 
   // 先探活：桥已经回来了就立刻重试，把「等满一个退避周期」的空等省掉。
   const alive = immediate ? true : await probeBridge(job);
+  // 探测期间用户可能已停止、重试或切换文章。
+  if (activeJob !== job || job.status !== 'waiting') return;
   if (!alive) {
     // 桥还没起来：保持等待状态，按退避节奏继续探。
     // 轮次照常推进 —— 桥长时间没启动时，合成重试频率应逐步降低；
@@ -692,6 +684,7 @@ async function resumeWaitingJob(jobId, { immediate = false } = {}) {
     return;
   }
 
+  reviveDeferredItems(job);
   job.status = 'running';
   job.error = '';
   job.retryAt = 0;
@@ -804,12 +797,7 @@ async function runLoop(job, token) {
         return;
       }
 
-      // 本批有成功 → 服务是健康的。
-      // 之前因服务不健康而被误判成毒丸、暂时挂起的片段，重新放回队列再试一次。
-      const revived = reviveDeferredItems(job);
-      if (revived) {
-        job.cursor = 0;
-      }
+      // 暂时挂起的片段本轮不再入队。完成其余内容，等待探活或手动恢复。
 
       // 任意一批完全成功：重置自动恢复计数，继续保持 running。
       job.status = 'running';
@@ -877,6 +865,7 @@ export async function handlePrefetchStart(payload) {
       // 让任务永远停在 3 秒快档上高频重试。
       if (raw.source === 'manual') {
         clearWaitingTimer();
+        reviveDeferredItems(existing);
         existing.status = 'running';
         existing.error = '';
         existing.retryAt = 0;
@@ -976,7 +965,8 @@ export async function handlePrefetchBoost(payload) {
   const keys = Array.isArray(raw.keys) ? raw.keys.filter((key) => typeof key === 'string') : [];
   if (!keys.length) return { ok: true, state: publicState(job) };
 
-  job.urgent = keys.filter((key) => !job.completed.includes(key));
+  const completed = completedSet(job);
+  job.urgent = keys.filter((key) => !completed.has(key));
   job.updatedAt = Date.now();
   await saveJob(job);
   kick(job);

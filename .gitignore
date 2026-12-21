@@ -28,3 +28,5 @@ __pycache__/
 *.swp
 .vscode/
 .idea/
+
+/node_modules/

@@ -1,9 +1,10 @@
 // 声译 · 侧边栏主逻辑
 // 结构：状态 → 界面渲染 → 播放引擎（Edge TTS 桥）→ 翻译流程 → 设置/粘贴 → 消息与初始化。
 
+import { createReadingPlan, readingIndex, seekPosition } from '../lib/reading-plan.js';
 import {
   detectLang, buildChunks, buildReadingChunks, splitSentences, measureText, formatCount,
-  formatDurationLabel, formatClock, parsePastedText, normalizeBlocks, blocksToText, clip, shortHash
+  formatDurationLabel, formatClock, parsePastedText, normalizeBlocks, blocksToText, clip
 } from '../lib/text.js';
 import {
   CURATED_VOICES, DEFAULT_VOICE_ZH, DEFAULT_VOICE_EN, mergeCatalog, buildVoiceGroups,
@@ -52,6 +53,7 @@ const $ = (id) => document.getElementById(id);
 
 const refs = {
   app: $('app'),
+  focusReader: $('focus-reader'),
   toast: $('toast'),
   bridgeStatus: $('bridge-status'),
   bridgeStatusText: $('bridge-status-text'),
@@ -605,7 +607,22 @@ function materialFromSelectionText(raw, meta) {
 // ---------------------------------------------------------------------------
 // 空状态 / 加载状态
 // ---------------------------------------------------------------------------
+function setFocusMode(active) {
+  refs.app.classList.toggle('is-focused', active);
+  refs.focusReader.setAttribute('aria-pressed', String(active));
+  refs.focusReader.title = active ? '退出专注阅读（Esc）' : '专注阅读';
+  if (active) {
+    const current = highlightedSentence || highlightedBlock;
+    if (current) current.scrollIntoView({ block: 'center', behavior: 'instant' });
+    else refs.mainScroll.scrollTop = 0;
+  } else {
+    refs.mainScroll.scrollTop = 0;
+  }
+}
+
 function showEmptyState(kind, title, desc) {
+  setFocusMode(false);
+  refs.focusReader.hidden = true;
   state.emptyInfo = { kind, title, desc };
   refs.readerContent.hidden = true;
   refs.readerLoading.hidden = true;
@@ -638,6 +655,7 @@ function hideReaderOverlays() {
 // ---------------------------------------------------------------------------
 function rebuildChunks({ reset = true } = {}) {
   const blocks = getActiveBlocks();
+  seeking = false;
   state.chunks = buildReadingChunks(blocks, state.settings.granularity, 220);
   if (reset) {
     state.currentIndex = state.chunks.length ? 0 : -1;
@@ -810,6 +828,7 @@ function updatePlayerUI() {
   const total = state.chunks.length;
   const idx = state.currentIndex;
 
+  refs.focusReader.hidden = !hasChunks;
   refs.playBtn.disabled = !hasChunks;
   refs.prevBtn.disabled = !hasChunks || total <= 1 || idx <= 0;
   refs.nextBtn.disabled = !hasChunks || total <= 1 || idx >= total - 1;
@@ -819,7 +838,8 @@ function updatePlayerUI() {
   refs.playBtn.classList.toggle('is-loading', loading);
   refs.playBtn.classList.toggle('is-playing', playing);
   refs.playIconUse.setAttribute('href', playing ? '#i-pause' : '#i-play');
-  refs.playBtn.setAttribute('aria-label', loading ? '正在合成语音' : playing ? '暂停朗读' : state.finished ? '重新朗读' : '开始朗读');
+  refs.playBtn.setAttribute('aria-label', loading ? '取消等待并暂停' : playing ? '暂停朗读' : state.finished ? '重新朗读' : '开始朗读');
+  refs.playBtn.title = refs.playBtn.getAttribute('aria-label') + '（空格键）';
   const word = unitWord();
   refs.prevBtn.setAttribute('aria-label', `上一${word}`);
   refs.prevBtn.title = `上一${word}`;
@@ -828,15 +848,14 @@ function updatePlayerUI() {
   refs.seekRange.setAttribute('aria-label', `朗读进度（按${word}跳转）`);
   updateGranularityUI();
 
-  let percent = 0;
-  if (hasChunks) {
-    if (state.finished) percent = 100;
-    else if (total > 1) percent = Math.round((Math.max(0, idx) / (total - 1)) * 100);
+  const position = seekPosition(idx, total, state.finished);
+  refs.seekRange.disabled = total <= 1;
+  refs.seekRange.max = String(position.max);
+  if (!seeking || !hasChunks) {
+    refs.seekRange.value = String(position.index);
+    setRangeFill(refs.seekRange, position.percent);
+    refs.seekRange.setAttribute('aria-valuetext', hasChunks ? `第 ${position.index + 1} ${word}，共 ${total} ${word}` : '暂无内容');
   }
-  refs.seekRange.disabled = !hasChunks || total <= 1;
-  refs.seekRange.value = String(percent);
-  setRangeFill(refs.seekRange, percent);
-  refs.seekRange.setAttribute('aria-valuetext', hasChunks ? `第 ${Math.max(1, idx + 1)} ${word}，共 ${total} ${word}` : '暂无内容');
 
   const showSideToggle = Boolean(state.translation && !state.translating && hasChunks);
   refs.readSideToggle.hidden = !showSideToggle;
@@ -853,16 +872,22 @@ function updatePlayerUI() {
   updatePreReadUI();
 }
 
+let lastMeasure = {};
 function updateMaterialMeta(rate = state.settings.rate) {
   const m = state.material;
   if (!m) return;
-  const blocks = getSourceBlocks();
-  const measure = measureText(blocks.length ? blocks : m.blocks);
+  if (lastMeasure.material !== m || lastMeasure.filter !== state.sourceLangFilter) {
+    const blocks = getSourceBlocks();
+    lastMeasure = { material: m, filter: state.sourceLangFilter, value: measureText(blocks.length ? blocks : m.blocks) };
+  }
+  const measure = lastMeasure.value;
   const segmentLabel = isMixedSource() ? ` · ${getSourceLangLabel(state.sourceLangFilter)}` : '';
   refs.materialMeta.textContent = `${formatCount(measure.unitCount)} ${measure.unitLabel} · ${formatDurationLabel(measure.seconds / clampRate(rate))}${segmentLabel}`;
 }
 
+let seeking = false;
 function updateChunkInfo() {
+  if (seeking) return;
   if (!state.chunks.length) {
     refs.playerChunkInfo.textContent = '';
     return;
@@ -872,7 +897,7 @@ function updateChunkInfo() {
     const current = state.finished ? audio.duration : Math.min(audio.currentTime || 0, audio.duration);
     text += ` · ${formatClock(current)} / ${formatClock(audio.duration)}`;
   }
-  refs.playerChunkInfo.textContent = text;
+  if (refs.playerChunkInfo.textContent !== text) refs.playerChunkInfo.textContent = text;
 }
 
 function updateRateUI() {
@@ -883,25 +908,28 @@ function updateRateUI() {
   updateMaterialHeader();
 }
 
+let highlightedBlock = null;
+let highlightedSentence = null;
 function clearReadingHighlight() {
-  refs.readerContent.querySelectorAll('.reader-block-body.is-reading').forEach((el) => el.classList.remove('is-reading'));
-  refs.readerContent.querySelectorAll('.reader-sentence.is-reading-sentence').forEach((el) => el.classList.remove('is-reading-sentence'));
+  highlightedBlock?.classList.remove('is-reading');
+  highlightedSentence?.classList.remove('is-reading-sentence');
+  highlightedBlock = highlightedSentence = null;
 }
 
 function applyReadingHighlight(scroll = true) {
   clearReadingHighlight();
-  if (!state.hasStarted || !state.chunks.length) return;
   const chunk = state.chunks[state.currentIndex];
-  if (!chunk) return;
-  const el = refs.readerContent.querySelector(
-    `.reader-block-body[data-block-index="${chunk.blockIndex}"][data-side="${state.readSide}"]`
-  );
-  if (!el) return;
-  el.classList.add('is-reading');
-  if (state.settings.granularity === 'sentence' && Number.isInteger(chunk.sentenceIndex)) {
-    const sentence = el.querySelector(`.reader-sentence[data-sentence-index="${chunk.sentenceIndex}"]`);
-    if (sentence) sentence.classList.add('is-reading-sentence');
+  if (!state.hasStarted || !chunk) return;
+  const row = refs.readerContent.children[chunk.blockIndex];
+  const block = row?.querySelector(`[data-side="${state.readSide}"]`);
+  if (!block) return;
+  highlightedBlock = block;
+  block.classList.add('is-reading');
+  if (Number.isInteger(chunk.sentenceIndex)) {
+    highlightedSentence = block.children[chunk.sentenceIndex] || null;
+    highlightedSentence?.classList.add('is-reading-sentence');
   }
+  const el = highlightedSentence || block;
   if (scroll) {
     try {
       el.scrollIntoView({ block: 'center', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
@@ -912,6 +940,7 @@ function applyReadingHighlight(scroll = true) {
 }
 
 function renderReader() {
+  clearReadingHighlight();
   const m = state.material;
   if (!m) {
     refs.readerContent.replaceChildren();
@@ -961,7 +990,9 @@ function createBlockElement(block, index, side, text) {
   el.className = `reader-block-body ${typeClass}${side === 'translation' ? ' is-translation' : ''}`;
   el.dataset.blockIndex = String(index);
   el.dataset.side = side;
-  el.title = side === 'translation' ? '点击从这一段开始朗读译文' : '点击从这一段开始朗读';
+  el.title = `点击从这一${unitWord()}开始朗读${side === 'translation' ? '译文' : '原文'}`;
+  el.tabIndex = 0;
+  el.setAttribute('aria-keyshortcuts', 'Enter');
   if (state.settings.granularity === 'sentence') {
     const sentences = splitSentences(text);
     if (sentences.length) {
@@ -1189,37 +1220,18 @@ async function fetchAudioBlob(text, voice, rate, { signal: externalSignal = null
 // ---------------------------------------------------------------------------
 // 预朗诵：提前合成整篇并写入持久缓存
 // ---------------------------------------------------------------------------
-/** 统计当前朗读内容在「当前音色 + 当前语速」下的缓存覆盖情况。 */
+const planFor = createReadingPlan();
+
+function currentPlan() {
+  return planFor(state.chunks, state.voice, state.settings.rate, state.settings.granularity);
+}
+
 function getPreReadSnapshot() {
-  const chunks = state.chunks || [];
-  const voice = state.voice;
-  const rate = state.settings.rate;
-  const counts = new Map();
-  const firstTextByKey = new Map();
-  let covered = 0;
-
-  chunks.forEach((chunk) => {
-    const key = audioKey(chunk.text, voice, rate);
-    if (!counts.has(key)) {
-      counts.set(key, 1);
-      firstTextByKey.set(key, chunk.text);
-    } else {
-      counts.set(key, counts.get(key) + 1);
-    }
-    if (isAudioCached(key)) covered += 1;
-  });
-
-  const todo = [];
-  counts.forEach((count, key) => {
-    if (!isAudioCached(key)) todo.push({ key, text: firstTextByKey.get(key), count });
-  });
-
-  return { total: chunks.length, covered, todo, counts };
+  return currentPlan().coverage(isAudioCached);
 }
 
 function currentReadingSignature() {
-  if (!state.chunks.length) return '';
-  return `${state.voice}|${toEdgeRate(state.settings.rate)}|${state.settings.granularity}|${shortHash(state.chunks.map((chunk) => chunk.text).join('\n'))}`;
+  return currentPlan().signature;
 }
 
 function getActivePrefetchJob() {
@@ -1243,12 +1255,9 @@ function applyPrefetchState(job) {
     updatePreReadUI();
     if (refs.settingsDialog && refs.settingsDialog.open) updateAudioCacheInfo();
     const skipped = Array.isArray(current.skippedKeys) ? current.skippedKeys.length : 0;
-    toast(
-      skipped
-        ? `后台预朗诵完成 · ${current.total} ${unitWord()}已缓存，跳过 ${skipped} 段`
-        : `后台预朗诵完成 · ${current.total} ${unitWord()}已缓存`,
-      'success'
-    );
+    const { covered, total } = getPreReadSnapshot();
+    const summary = `已缓存 ${covered} / ${total} ${unitWord()}`;
+    toast(skipped ? `${summary}，跳过 ${skipped} 个片段` : summary, 'success');
     return;
   }
   updatePreReadUI();
@@ -1264,7 +1273,7 @@ function requestPrefetchStart({ source = 'auto' } = {}) {
     voice: state.voice,
     rate: state.settings.rate,
     bridgeUrl: state.settings.bridgeUrl,
-    texts: state.chunks.map((chunk) => chunk.text),
+    texts: currentPlan().texts,
     source,
     tabId: state.material && typeof state.material.tabId === 'number' ? state.material.tabId : null
   };
@@ -1344,8 +1353,8 @@ function updatePreReadUI() {
     refs.preloadBtnLabel.textContent = '预朗诵中…';
     refs.preloadIconUse.setAttribute('href', '#i-download');
     refs.preloadHint.textContent = job.source === 'auto'
-      ? '后台分段预朗诵中，可关闭侧栏或切到别的标签页，已合成内容会保存到本机。'
-      : '正在后台分段预朗诵，关闭侧栏也会继续；已合成内容会保存到本机。';
+      ? '正在后台预存，关闭侧栏后仍会继续。'
+      : '正在预存到本机，可以关闭侧栏。';
     refs.preloadProgress.hidden = false;
     refs.preloadProgressBar.value = percent;
     refs.preloadProgressCount.textContent = `${covered} / ${total} ${word}`;
@@ -1416,14 +1425,14 @@ function updatePreReadUI() {
     ? `已缓存 ${snapshot.covered} / ${total} ${word}，点「预朗诵」按 ${voiceName} · ${rateText} 补齐其余${word}。`
     : (state.settings.autoPregen
       ? `后台会自动按 ${voiceName} · ${rateText} 分段预朗诵整篇；也可以点「预朗诵」立即开始。`
-      : `按 ${voiceName} · ${rateText} 提前合成整篇，之后点播放直接出声，不等合成。`);
+      : `${voiceName} · ${rateText}，提前合成后可直接播放。`);
 }
 
 function startPreRead() {
   if (!state.material || !state.chunks.length) return;
   const snapshot = getPreReadSnapshot();
   if (!snapshot.total) return;
-  if (!snapshot.todo.length) {
+  if (snapshot.covered === snapshot.total) {
     updatePreReadUI();
     toast('当前内容已预存，可直接播放', 'success');
     return;
@@ -1446,7 +1455,7 @@ function onPreReadButtonClick() {
     return;
   }
   const snapshot = getPreReadSnapshot();
-  if (snapshot.total > 0 && !snapshot.todo.length) {
+  if (snapshot.total > 0 && snapshot.covered === snapshot.total) {
     state.preReadError = null;
     updatePreReadUI();
     togglePlay();
@@ -1490,8 +1499,7 @@ function setGranularity(next) {
   state.preReadError = null;
   saveSettings(state.settings).catch(() => {});
   rebuildChunks({ reset: true });
-  let start = state.chunks.findIndex((chunk) => chunk.blockIndex >= currentBlock);
-  if (start === -1) start = Math.max(0, state.chunks.length - 1);
+  const start = readingIndex(state.chunks, currentBlock);
   state.currentIndex = state.chunks.length ? start : -1;
   updateGranularityUI();
   updateRateUI();
@@ -1637,7 +1645,7 @@ function seekPausedTo(index) {
   state.finished = false;
   state.currentIndex = target;
   state.hasStarted = true;
-  setStatus(state.chunks.length > 1 ? '已定位，点击播放从这一段开始' : '已定位，点击播放开始');
+  setStatus(state.chunks.length > 1 ? `已定位，点击播放从这一${unitWord()}开始` : '已定位，点击播放开始');
   updatePlayerUI();
   applyReadingHighlight(true);
 }
@@ -1708,13 +1716,6 @@ function goNext() {
   const target = state.currentIndex + 1;
   if (state.playing || state.loadingAudio) playIndex(target, { autoPlay: true });
   else seekPausedTo(target);
-}
-
-function startFromBlock(blockIndex) {
-  if (!state.chunks.length) return;
-  let chunkIndex = state.chunks.findIndex((chunk) => chunk.blockIndex >= blockIndex);
-  if (chunkIndex === -1) chunkIndex = state.chunks.length - 1;
-  playIndex(chunkIndex, { autoPlay: true });
 }
 
 async function togglePreview() {
@@ -1922,7 +1923,7 @@ async function onRateChange() {
 // ---------------------------------------------------------------------------
 // 朗读原文 / 译文切换与视图
 // ---------------------------------------------------------------------------
-async function switchReadSide(side, { autoPlay = false, silent = false, startBlockIndex = null } = {}) {
+async function switchReadSide(side, { autoPlay = false, silent = false, startBlockIndex = null, startSentenceIndex = 0 } = {}) {
   if (side !== 'source' && side !== 'translation') return;
   if (side === 'translation' && !state.translation) {
     if (!silent) toast('还没有译文，先点「一键翻译」。', 'info');
@@ -1959,11 +1960,8 @@ async function switchReadSide(side, { autoPlay = false, silent = false, startBlo
   scheduleAutoPrefetch();
 
   if (wasActive && state.chunks.length) {
-    let startIndex = 0;
-    if (startBlockIndex !== null && startBlockIndex !== undefined) {
-      const found = state.chunks.findIndex((chunk) => chunk.blockIndex >= startBlockIndex);
-      startIndex = found === -1 ? state.chunks.length - 1 : found;
-    }
+    const startIndex = startBlockIndex == null ? 0
+      : readingIndex(state.chunks, startBlockIndex, startSentenceIndex);
     setStatus(side === 'translation' ? '正在朗读译文' : '正在朗读原文');
     await playIndex(startIndex, { autoPlay: true });
   } else {
@@ -2016,6 +2014,7 @@ function updateTranslateProgress() {
 }
 
 function updateTranslationUI() {
+  refs.focusReader.disabled = state.translating;
   const m = state.material;
   const chip = engineChipForDisplay();
   refs.engineChip.textContent = chip.text;
@@ -2171,6 +2170,7 @@ async function startTranslation({ force = false } = {}) {
   const target = state.target;
   const wasPlayingBeforeTranslate = state.playing || state.loadingAudio;
 
+  if (refs.app.classList.contains('is-focused')) setFocusMode(false);
   state.translating = true;
   state.translateController = controller;
   state.translateError = null;
@@ -2315,6 +2315,7 @@ function setMaterial(material, { source, autoPlay = false } = {}) {
     return;
   }
   abortCurrentWork();
+  setFocusMode(false);
   state.material = material;
   state.translation = null;
   state.translateError = null;
@@ -4764,6 +4765,13 @@ function onEnglishDialogClose() {
 // ---------------------------------------------------------------------------
 function bindEvents() {
   // 顶栏
+  refs.focusReader.addEventListener('click', () => setFocusMode(!refs.app.classList.contains('is-focused')));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && refs.app.classList.contains('is-focused') && !document.querySelector('dialog[open]')) {
+      setFocusMode(false);
+      refs.focusReader.focus();
+    }
+  });
   refs.openSettings.addEventListener('click', () => openSettings('voice'));
   refs.bridgeStatus.addEventListener('click', () => openSettings('voice'));
 
@@ -4778,19 +4786,27 @@ function bindEvents() {
   refs.pasteBtn.addEventListener('click', openPasteDialog);
   refs.emptyPasteBtn.addEventListener('click', openPasteDialog);
 
-  // 阅读区：点击段落从该段开始读
-  refs.readerContent.addEventListener('click', (event) => {
-    const target = event.target instanceof Element ? event.target.closest('.reader-block-body') : null;
-    if (!target) return;
-    const index = Number(target.dataset.blockIndex);
-    if (!Number.isInteger(index)) return;
-    const side = target.dataset.side === 'translation' ? 'translation' : 'source';
-    if (side !== state.readSide) {
-      // 切换朗读语言时直接定位到被点击的段落，避免先从第一段播一下再跳转。
-      switchReadSide(side, { autoPlay: true, silent: true, startBlockIndex: index });
-    } else {
-      startFromBlock(index);
+  // 保留选中文字的原生行为，逐句模式从点中的句子开始。
+  function readAt(event) {
+    if (!(event.target instanceof Element)) return;
+    const target = event.target.closest('.reader-block-body');
+    if (!target || !state.chunks.length) return;
+    if (event.type === 'click') {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && selection.containsNode(target, true)) return;
     }
+    const block = Number(target.dataset.blockIndex);
+    const sentence = Number(event.target.closest('.reader-sentence')?.dataset.sentenceIndex) || 0;
+    const side = target.dataset.side;
+    if (side !== state.readSide) {
+      switchReadSide(side, { autoPlay: true, silent: true, startBlockIndex: block, startSentenceIndex: sentence });
+    } else {
+      playIndex(readingIndex(state.chunks, block, sentence));
+    }
+  }
+  refs.readerContent.addEventListener('click', readAt);
+  refs.readerContent.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.repeat && !event.isComposing) readAt(event);
   });
 
   // 翻译
@@ -4814,15 +4830,27 @@ function bindEvents() {
   refs.rateSlider.addEventListener('change', onRateChange);
 
   refs.seekRange.addEventListener('input', () => {
-    setRangeFill(refs.seekRange, refs.seekRange.value);
-  });
-  refs.seekRange.addEventListener('change', () => {
-    if (!state.chunks.length) return;
     const total = state.chunks.length;
-    const percent = Math.max(0, Math.min(100, Number(refs.seekRange.value) || 0));
-    const target = total > 1 ? Math.round((percent / 100) * (total - 1)) : 0;
-    if (state.playing || state.loadingAudio) playIndex(target, { autoPlay: true });
-    else seekPausedTo(target);
+    if (!total) return;
+    seeking = true;
+    const { index, percent } = seekPosition(refs.seekRange.value, total);
+    setRangeFill(refs.seekRange, percent);
+    refs.playerChunkInfo.textContent = `第 ${index + 1} / ${total} ${unitWord()}`;
+    refs.seekRange.setAttribute('aria-valuetext', `第 ${index + 1} ${unitWord()}，共 ${total} ${unitWord()}`);
+  });
+  function cancelSeek() {
+    if (!seeking) return;
+    seeking = false;
+    updatePlayerUI();
+  }
+  refs.seekRange.addEventListener('pointercancel', cancelSeek);
+  refs.seekRange.addEventListener('blur', cancelSeek);
+  refs.seekRange.addEventListener('change', () => {
+    seeking = false;
+    if (!state.chunks.length) return;
+    const { index } = seekPosition(refs.seekRange.value, state.chunks.length);
+    if (state.playing || state.loadingAudio) playIndex(index);
+    else seekPausedTo(index);
   });
 
   refs.readSideToggle.querySelectorAll('.side-btn').forEach((btn) => {

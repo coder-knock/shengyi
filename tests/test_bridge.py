@@ -3,7 +3,10 @@
 运行：
     python3 tests/test_bridge.py -v
 """
+import http.client
+import io
 import importlib.util
+from unittest.mock import patch
 import json
 import pathlib
 import sys
@@ -12,6 +15,10 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+
+MEMORY = "--memory" in sys.argv
+if MEMORY:
+    sys.argv.remove("--memory")
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location("shengyi_bridge", ROOT / "bridge" / "server.py")
@@ -209,22 +216,23 @@ class BridgeProxyProbeTests(unittest.TestCase):
         bridge._PROXY_EVENT.clear()
 
     def test_reachable_filters_dead_ports_fast(self):
-        # 没人监听的端口应被廉价粗筛直接排除
-        self.assertFalse(bridge._proxy_reachable("http://127.0.0.1:59999", timeout=0.1))
+        with patch("socket.create_connection", side_effect=ConnectionRefusedError):
+            self.assertFalse(bridge._proxy_reachable("http://127.0.0.1:59999", timeout=0.1))
         # 无代理地址视为不可达
         self.assertFalse(bridge._proxy_reachable(None))
 
     def test_reachable_accepts_listening_socket(self):
-        import socket as _socket
-
-        srv = _socket.socket()
-        srv.bind(("127.0.0.1", 0))
-        srv.listen(1)
-        port = srv.getsockname()[1]
-        try:
+        if MEMORY:
+            with patch("socket.create_connection") as connect:
+                self.assertTrue(bridge._proxy_reachable("http://127.0.0.1:12345", timeout=0.5))
+                connect.assert_called_once_with(("127.0.0.1", 12345), timeout=0.5)
+            return
+        import socket
+        with socket.socket() as srv:
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(1)
+            port = srv.getsockname()[1]
             self.assertTrue(bridge._proxy_reachable(f"http://127.0.0.1:{port}", timeout=0.5))
-        finally:
-            srv.close()
 
     def test_resolve_proxy_does_not_block_when_unresolved(self):
         # 探测未完成时，最多等待 _PROXY_WAIT_MAX 秒就返回，且不抛异常
@@ -236,34 +244,14 @@ class BridgeProxyProbeTests(unittest.TestCase):
         self.assertLess(elapsed, 1.5, "resolve_proxy 不应长时间阻塞")
 
     def test_background_probe_selects_first_working_candidate(self):
-        # 假造候选：第一个端口不通，第二个「可用」
-        import socket as _socket
-
-        srv = _socket.socket()
-        srv.bind(("127.0.0.1", 0))
-        srv.listen(1)
-        good_port = srv.getsockname()[1]
-        candidates = ["http://127.0.0.1:59998", f"http://127.0.0.1:{good_port}"]
-        calls = []
-
-        def fake_works(proxy):
-            calls.append(proxy)
-            return proxy == f"http://127.0.0.1:{good_port}"
-
-        saved_candidates = bridge._probe_candidates
-        saved_works = bridge._proxy_works
-        bridge._probe_candidates = lambda: list(candidates)
-        bridge._proxy_works = fake_works
-        try:
+        candidates = ["http://127.0.0.1:59998", "http://127.0.0.1:12345"]
+        with patch.object(bridge, "_probe_candidates", return_value=candidates), \
+                patch.object(bridge, "_proxy_reachable", side_effect=lambda url: url == candidates[1]), \
+                patch.object(bridge, "_proxy_works", return_value=True) as works:
             bridge._probe_proxy_background()
-            self.assertEqual(bridge.PROXY, f"http://127.0.0.1:{good_port}")
-            # 不可达的候选不应进入昂贵的完整合成验证
-            self.assertEqual(calls, [f"http://127.0.0.1:{good_port}"])
+            self.assertEqual(bridge.PROXY, candidates[1])
+            works.assert_called_once_with(candidates[1])
             self.assertTrue(bridge._PROXY_EVENT.is_set())
-        finally:
-            bridge._probe_candidates = saved_candidates
-            bridge._proxy_works = saved_works
-            srv.close()
 
     def test_set_proxy_marks_resolved_without_probing(self):
         bridge.set_proxy("http://127.0.0.1:12345")
@@ -491,28 +479,52 @@ class BridgeCoalescingTests(unittest.TestCase):
 class BridgeHttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        bridge.TTS_CACHE = bridge.TTSCache()
-        bridge.VOICE_CACHE = bridge.VoiceCache()
-        cls.fake_calls = []
-
-        def fake_synthesize(text, voice, rate, pitch):
-            cls.fake_calls.append((text, voice, rate, pitch))
-            return b"ID3FAKEAUDIO" + text.encode("utf-8")
-
-        cls.original_synthesize = bridge.synthesize
-        bridge.synthesize = fake_synthesize
-        bridge.TTS_CACHE._data.clear()
-        bridge.TTS_CACHE._bytes = 0
+        # 即便 bind 失败，unittest 也会执行已注册的 class cleanup。
+        if MEMORY:
+            return
         cls.server = bridge.BridgeServer(("127.0.0.1", 0), bridge.BridgeHandler)
+        cls.addClassCleanup(cls.server.server_close)
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
+        cls.addClassCleanup(cls.server.shutdown)
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-        bridge.synthesize = cls.original_synthesize
+    def setUp(self):
+        self.fake_calls = []
+
+        def fake_synthesize(text, voice, rate, pitch):
+            self.fake_calls.append((text, voice, rate, pitch))
+            return b"ID3FAKEAUDIO" + text.encode("utf-8")
+
+        for name, obj in [("synthesize", fake_synthesize), ("TTS_CACHE", bridge.TTSCache()),
+                          ("VOICE_CACHE", bridge.VoiceCache())]:
+            replacement = patch.object(bridge, name, obj)
+            replacement.start()
+            self.addCleanup(replacement.stop)
+
+    def memory_request(self, path, method, data, headers):
+        # 仍执行真实的 HTTP 解析、校验、路由和响应编码，仅替换传输层。
+        payload = data or b""
+        fields = {"Host": "127.0.0.1", "Connection": "close", "Content-Length": len(payload), **headers}
+        head = f"{method} {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in fields.items())
+        raw = head.encode("ascii") + b"\r\n" + payload
+        output = io.BytesIO()
+
+        class Handler(bridge.BridgeHandler):
+            def setup(self):
+                self.rfile, self.wfile = io.BytesIO(raw), output
+
+            def finish(self):
+                pass
+
+        class ResponseSocket:
+            def makefile(self, *_args):
+                return io.BytesIO(output.getvalue())
+
+        Handler(None, ("127.0.0.1", 0), None)
+        with http.client.HTTPResponse(ResponseSocket()) as response:
+            response.begin()
+            return response.status, dict(response.headers), response.read()
 
     def request(self, path, method="GET", body=None, headers=None):
         data = None
@@ -521,6 +533,8 @@ class BridgeHttpTests(unittest.TestCase):
         req_headers = {"Content-Type": "application/json"}
         if headers:
             req_headers.update(headers)
+        if MEMORY:
+            return self.memory_request(path, method, data, req_headers)
         req = urllib.request.Request("http://127.0.0.1:{}{}".format(self.port, path), data=data, headers=req_headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:

@@ -2,11 +2,12 @@
   "manifest_version": 3,
   "name": "拿客声译 · 网页朗读与翻译",
   "short_name": "拿客声译",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "description": "一键在原文中朗读并标注网页，Edge TTS 自然音色与语速可调；后台分段预朗诵、逐句朗读、一键翻译并支持扩展 AI 大模型。",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/knock-16.png",
+    "32": "icons/knock-32.png",
     "48": "icons/knock-48.png",
     "128": "icons/knock-128.png"
   },
@@ -14,6 +15,7 @@
     "default_title": "拿客声译：朗读当前网页（有选中内容时优先读选中）",
     "default_icon": {
       "16": "icons/knock-16.png",
+      "32": "icons/knock-32.png",
       "48": "icons/knock-48.png",
       "128": "icons/knock-128.png"
     }

@@ -28,7 +28,7 @@ cp extension/icons/knock-voice.svg site/assets/knock-voice.svg
 ok "截图与图标就绪"
 
 log "2) 准备下载包"
-[ -f "dist/shengyi-extension-$VERSION.zip" ] || bash scripts/package.sh
+bash scripts/package.sh
 cp "dist/shengyi-extension-$VERSION.zip" "site/download/"
 cp "dist/shengyi-complete-$VERSION.zip" "site/download/"
 ok "下载包就绪（v$VERSION）"

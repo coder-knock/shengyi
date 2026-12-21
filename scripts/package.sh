@@ -23,9 +23,13 @@ mkdir -p "$DIST"
 # 完整工程包：排除 .git、缓存、截图与既有产物
 # （保留 bridge/uv.lock，保证依赖版本可复现）
 zip -q -r "$DIST/shengyi-complete-$VERSION.zip" \
-  README.md package.json extension bridge docs scripts tests preview \
+  README.md LICENSE CONTRIBUTING.md CODE_OF_CONDUCT.md package.json esa.toml .gitignore .github extension bridge docs scripts tests preview release site \
   -x "*.DS_Store" -x "__MACOSX/*" -x "*/__pycache__/*" -x "*.pyc" -x "*/node_modules/*" \
-  -x "*/.venv/*"
+  -x "*/.venv/*" -x "site/download/*" -x "site/docs/*" -x "site/assets/img/*"
+
+# 物料包独立发给运营，避免把源代码或调试文件带入。
+rm -f "$DIST/shengyi-brand-$VERSION.zip"
+zip -q -r "$DIST/shengyi-brand-$VERSION.zip" release extension/icons -x "*.DS_Store"
 
 echo "[声译] 打包完成 v$VERSION"
 ls -lh "$DIST"

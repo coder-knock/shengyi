@@ -115,37 +115,32 @@ export function splitSentences(input) {
 
 /** 把超长句按逗号/分号/空格切成不超过 maxLen 的片段。 */
 export function splitLongSentence(sentence, maxLen = 220) {
+  if (!Number.isInteger(maxLen) || maxLen < 1) throw new RangeError('maxLen 必须为正整数');
   const chars = Array.from(String(sentence || '').trim());
   if (chars.length <= maxLen) return chars.length ? [chars.join('')] : [];
 
+  // 只复制最终输出的片段，避免每次切分都复制剩余全文。
   const parts = [];
-  let rest = chars;
-  while (rest.length > maxLen) {
-    const window = rest.slice(0, maxLen);
-    const minSoft = Math.floor(maxLen * 0.55);
-    const minSpace = Math.floor(maxLen * 0.6);
-    let cut = -1;
-    for (let i = window.length - 1; i >= minSoft; i -= 1) {
-      if (SOFT_BREAKS.has(window[i])) {
+  const minSoft = Math.floor(maxLen * 0.55);
+  const minSpace = Math.floor(maxLen * 0.6);
+  let start = 0;
+  while (chars.length - start > maxLen) {
+    const end = start + maxLen;
+    let cut = 0;
+    for (let i = end - 1; i >= start + minSoft; i--) {
+      if (SOFT_BREAKS.has(chars[i])) {
         cut = i + 1;
         break;
       }
+      if (i >= start + minSpace && chars[i] === ' ' && !cut) cut = i + 1;
     }
-    if (cut === -1) {
-      for (let i = window.length - 1; i >= minSpace; i -= 1) {
-        if (window[i] === ' ') {
-          cut = i + 1;
-          break;
-        }
-      }
-    }
-    if (cut === -1) cut = maxLen;
-    const part = window.slice(0, cut).join('').trim();
+    if (!cut) cut = end;
+    const part = chars.slice(start, cut).join('').trim();
     if (part) parts.push(part);
-    rest = rest.slice(cut);
-    while (rest.length && rest[0] === ' ') rest = rest.slice(1);
+    start = cut;
+    while (chars[start] === ' ') start++;
   }
-  const tail = rest.join('').trim();
+  const tail = chars.slice(start).join('').trim();
   if (tail) parts.push(tail);
   return parts;
 }

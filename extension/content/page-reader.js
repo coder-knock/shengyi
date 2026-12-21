@@ -224,6 +224,7 @@
   let pageSettings = null;
   let voices = [];
   let state = null;
+  let seeking = false;
   let pendingState = null;
   let sessionId = '';
   let host = null;
@@ -614,19 +615,29 @@
     els.voice.addEventListener('change', () => {
       if (els.voice.value) requestPlayer('setVoice', { voice: els.voice.value });
     });
+    const cancelSeek = () => {
+      if (!seeking) return;
+      seeking = false;
+      updateUiFromState();
+    };
+    els.seek.addEventListener('pointercancel', cancelSeek);
+    els.seek.addEventListener('blur', cancelSeek);
     els.seek.addEventListener('input', () => {
+      seeking = true;
       const total = state ? Number(state.total) || 0 : 0;
-      const idx = total > 1 ? Math.round((Number(els.seek.value) / 100) * (total - 1)) : 0;
-      setSeekFill(Number(els.seek.value));
+      const idx = Number(els.seek.value);
+      setSeekFill(total > 1 ? 100 * idx / (total - 1) : 0);
       if (total) {
         const word = (state && state.granularity === 'sentence') ? '句' : '段';
+        els.seek.setAttribute('aria-valuetext', `第 ${idx + 1} ${word}，共 ${total} ${word}`);
         els.count.textContent = `第 ${idx + 1} / ${total} ${word}`;
       }
     });
     els.seek.addEventListener('change', () => {
+      seeking = false;
       const total = state ? Number(state.total) || 0 : 0;
       if (total <= 1) return;
-      const idx = Math.round((Number(els.seek.value) / 100) * (total - 1));
+      const idx = Number(els.seek.value);
       const autoplay = Boolean(state && (state.playing || state.loading));
       requestPlayer('seek', { index: idx, autoplay });
     });
@@ -735,17 +746,15 @@
     els.status.textContent = statusText;
     els.status.dataset.tone = state.error ? 'error' : (state.playing || state.loading ? 'live' : '');
 
-    els.count.textContent = total ? `第 ${index + 1} / ${total} ${word}` : '';
-
-    let percent = 0;
-    if (total) {
-      if (state.finished) percent = 100;
-      else if (total > 1) percent = Math.round((index / (total - 1)) * 100);
+    if (Number(els.seek.max) !== Math.max(0, total - 1)) seeking = false;
+    if (!seeking) {
+      els.count.textContent = total ? `第 ${index + 1} / ${total} ${word}` : '';
+      els.seek.disabled = total <= 1;
+      els.seek.max = String(Math.max(0, total - 1));
+      els.seek.value = String(index);
+      els.seek.setAttribute('aria-valuetext', total ? `第 ${index + 1} ${word}，共 ${total} ${word}` : '暂无内容');
+      setSeekFill(total && state.finished ? 100 : total > 1 ? 100 * index / (total - 1) : 0);
     }
-    els.seek.disabled = total <= 1;
-    els.seek.value = String(percent);
-    els.seek.setAttribute('aria-valuetext', total ? `第 ${index + 1} ${word}，共 ${total} ${word}` : '暂无内容');
-    setSeekFill(percent);
 
     const loading = Boolean(state.loading);
     const playing = Boolean(state.playing && !loading);
@@ -1115,6 +1124,7 @@
     pageSettings = null;
     voices = [];
     state = null;
+    seeking = false;
     pendingState = null;
     sessionId = '';
     textMap = null;

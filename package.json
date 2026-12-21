@@ -1,11 +1,17 @@
 {
   "name": "shengyi-extension-workspace",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "private": true,
   "type": "module",
   "description": "声译 · 网页朗读与翻译 Chrome 扩展（扩展本身无需构建，此文件仅用于本地测试）",
+  "devDependencies": {
+    "linkedom": "0.18.13",
+    "marked": "16.4.2"
+  },
   "scripts": {
-    "test": "node tests/run-tests.mjs && node --test tests/brand.test.mjs",
+    "test": "node tests/run-tests.mjs && node --test tests/*.test.mjs",
+    "test:offline": "node tests/run-tests.mjs --memory && node --test tests/*.test.mjs && python3 tests/test_bridge.py --memory",
+    "test:recovery:offline": "node scripts/verify-prefetch-recovery.mjs --memory",
     "test:bridge": "python3 tests/test_bridge.py",
     "test:all": "npm run test && npm run test:bridge",
     "test:recovery": "node scripts/verify-prefetch-recovery.mjs",
@@ -15,6 +21,8 @@
     "bridge:verify": "python3 scripts/verify-bridge.py",
     "preview": "python3 scripts/build-preview.py && python3 -m http.server 8090",
     "package": "bash scripts/package.sh",
+    "brand": "node scripts/build-brand.mjs",
+    "test:panel": "node tests/panel-dom.mjs",
     "docs": "node scripts/build-docs.mjs"
   }
 }

@@ -212,48 +212,35 @@ export async function pruneAudioCache(maxEntries = AUDIO_CACHE_MAX_ENTRIES, maxB
     }
     const store = tx.objectStore(STORE_NAME);
     const request = store.openCursor();
+    let remaining = 0;
+    const removedKeys = [];
     request.onsuccess = () => {
       const cursor = request.result;
-      if (!cursor) return;
-      entries.push({
-        key: cursor.key,
-        savedAt: Number(cursor.value && cursor.value.savedAt) || 0,
-        bytes: Number(cursor.value && cursor.value.bytes) || 0
-      });
-      cursor.continue();
-    };
-    tx.oncomplete = () => {
-      let totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
-      let totalCount = entries.length;
-      if (totalCount <= maxEntries && totalBytes <= maxBytes) {
-        resolve({ removed: 0, remaining: totalCount });
+      if (cursor) {
+        entries.push({
+          key: cursor.key,
+          savedAt: Number(cursor.value?.savedAt) || 0,
+          bytes: Number(cursor.value?.bytes) || cursor.value?.blob?.size || 0
+        });
+        cursor.continue();
         return;
       }
-      const candidates = entries.slice().sort((a, b) => a.savedAt - b.savedAt);
-      const removedKeys = [];
-      for (const entry of candidates) {
-        if (totalCount <= maxEntries && totalBytes <= maxBytes) break;
+      // 游标结束时事务仍然活跃。在同一读写事务内清理，避免删除刚被其他页面更新的条目。
+      let bytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+      remaining = entries.length;
+      if (remaining <= maxEntries && bytes <= maxBytes) return;
+      entries.sort((a, b) => a.savedAt - b.savedAt);
+      for (const entry of entries) {
+        if (remaining <= maxEntries && bytes <= maxBytes) break;
+        store.delete(entry.key);
         removedKeys.push(entry.key);
-        totalCount -= 1;
-        totalBytes -= entry.bytes;
+        remaining--;
+        bytes -= entry.bytes;
       }
-      if (!removedKeys.length) {
-        resolve({ removed: 0, remaining: totalCount });
-        return;
-      }
-      let cleanup;
-      try {
-        cleanup = db.transaction(STORE_NAME, 'readwrite');
-      } catch (error) {
-        reject(error);
-        return;
-      }
-      const cleanupStore = cleanup.objectStore(STORE_NAME);
-      removedKeys.forEach((key) => cleanupStore.delete(key));
-      cleanup.oncomplete = () => resolve({ removed: removedKeys.length, remaining: totalCount, removedKeys });
-      cleanup.onerror = () => reject(cleanup.error);
-      cleanup.onabort = () => reject(cleanup.error);
     };
+    tx.oncomplete = () => resolve(removedKeys.length
+      ? { removed: removedKeys.length, remaining, removedKeys }
+      : { removed: 0, remaining });
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
   });

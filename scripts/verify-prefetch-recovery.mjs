@@ -10,7 +10,7 @@
  * 用法：node scripts/verify-prefetch-recovery.mjs
  */
 import assert from 'node:assert/strict';
-import http from 'node:http';
+const http = await import(process.argv.includes('--memory') ? '../tests/memory-http.mjs' : 'node:http');
 import { installFakeIndexedDB } from './fake-indexeddb.mjs';
 
 installFakeIndexedDB();
@@ -93,7 +93,7 @@ globalThis.chrome = {
 const prefetch = await import('../extension/background/prefetch.js');
 
 const BRIDGE = `http://127.0.0.1:${PORT}`;
-const texts = ['第一段内容', '第二段内容', '第三段内容', '坏片段内容'];
+const texts = ['第一段内容', '第二段内容', '第三段内容', '第四段内容'];
 
 function state() {
   return prefetch.handlePrefetchGet().then((r) => r.state);
@@ -143,22 +143,22 @@ await prefetch.handlePrefetchStart({
   signature: 'sig-2', voice: 'zh-CN-XiaoxiaoNeural', rate: 1, bridgeUrl: BRIDGE,
   texts: ['好片段一', '坏片段内容', '好片段二'], source: 'manual'
 });
-const poisonDone = await waitFor((s) => s.status === 'done' || s.status === 'error', { timeout: 40000, label: '毒丸任务收尾' });
+const poisonDone = await waitFor((s) => s.status === 'waiting' && s.skippedKeys.length > 0,
+  { timeout: 40000, label: '坏片段暂时挂起' });
 console.log(`  状态=${poisonDone.status}  已缓存 ${poisonDone.done}/${poisonDone.total}  跳过=${poisonDone.skippedKeys.length}`);
-assert.equal(poisonDone.status, 'done', '坏片段不应让整篇失败');
+assert.ok(synthCalls.includes('坏片段内容'), '必须实际触发坏片段请求');
+assert.equal(poisonDone.skippedKeys.length, 1);
 assert.ok(poisonDone.done >= 2, '正常片段应全部合成');
 
 // 桥恢复正常后，被挂起的坏片段应被复活并重试
 mode = 'healthy';
-await prefetch.handlePrefetchStart({
-  signature: 'sig-3', voice: 'zh-CN-XiaoxiaoNeural', rate: 1, bridgeUrl: BRIDGE,
-  texts: ['好片段一', '坏片段内容', '好片段二'], source: 'manual'
-});
+synthCalls.length = 0;
 const revived = await waitFor(
   (s) => s.status === 'done' && s.done === 3,
   { timeout: 40000, label: '坏片段复活并合成' }
 );
 console.log(`  状态=${revived.status}  已缓存 ${revived.done}/${revived.total}`);
+assert.deepEqual(synthCalls, ['坏片段内容'], '只补失败片段');
 assert.equal(revived.done, 3, '服务恢复后，之前被挂起的坏片段应被复活并合成');
 
 console.log('\n✅ 预朗诵重试与恢复验收全部通过');

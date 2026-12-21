@@ -16,14 +16,8 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-
-// marked 是本机已有的依赖；用 require 解析 ESM 无法识别的 NODE_PATH
-const require = createRequire(import.meta.url);
-const marked = require(
-  process.env.MARKED_PATH ||
-    `${process.env.HOME}/.workbuddy/binaries/node/workspace/node_modules/marked/lib/marked.esm.js`
-);
+// 可通过 MARKED_PATH 复用现有安装，普通开发环境使用项目依赖。
+const marked = await import(process.env.MARKED_PATH || 'marked');
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(ROOT, 'docs', 'wiki');

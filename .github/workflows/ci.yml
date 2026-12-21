@@ -32,8 +32,20 @@ jobs:
       - name: 运行单元测试
         run: node tests/run-tests.mjs
 
-      - name: 运行品牌测试
-        run: node --test tests/brand.test.mjs
+      - name: 运行阅读、缓存和品牌测试
+        run: node --test tests/*.test.mjs
+
+  panel:
+    name: 侧栏交互与文档构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm run test:panel
+      - run: bash scripts/build-site.sh
 
   recovery:
     name: 预朗诵重试与恢复验收

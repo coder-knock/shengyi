@@ -50,44 +50,6 @@ body {
   min-inline-size: 0;
 }
 
-.brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2.5px;
-  inline-size: 34px;
-  block-size: 34px;
-  flex: none;
-  border-radius: 11px;
-  background: linear-gradient(150deg, #10293e, #071521);
-  border: 1px solid rgba(0, 212, 255, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 6px 18px rgba(0, 0, 0, 0.32);
-}
-
-.brand-mark i {
-  display: block;
-  inline-size: 2.5px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #8deeff, #00c4ee);
-  transform-origin: center;
-}
-
-.brand-mark i:nth-child(1) { block-size: 9px; opacity: 0.72; }
-.brand-mark i:nth-child(2) { block-size: 16px; opacity: 0.86; }
-.brand-mark i:nth-child(3) { block-size: 22px; }
-.brand-mark i:nth-child(4) { block-size: 14px; opacity: 0.84; }
-.brand-mark i:nth-child(5) { block-size: 8px; opacity: 0.68; }
-
-.app.is-playing .brand-mark i {
-  animation: wave-pulse 1.05s ease-in-out infinite;
-}
-
-.app.is-playing .brand-mark i:nth-child(1) { animation-delay: -0.85s; }
-.app.is-playing .brand-mark i:nth-child(2) { animation-delay: -0.45s; }
-.app.is-playing .brand-mark i:nth-child(3) { animation-delay: -0.15s; }
-.app.is-playing .brand-mark i:nth-child(4) { animation-delay: -0.65s; }
-.app.is-playing .brand-mark i:nth-child(5) { animation-delay: -0.35s; }
-
 .brand-text {
   display: flex;
   flex-direction: column;
@@ -218,7 +180,7 @@ body {
 .material-card {
   position: relative;
   flex: none;
-  padding: 13px 13px 13px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: linear-gradient(158deg, rgba(17, 39, 60, 0.86) 0%, rgba(8, 22, 36, 0.92) 72%);
@@ -734,6 +696,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
   padding: 2px 2px 9px;
 }
 
@@ -757,6 +720,8 @@ body {
 }
 
 .reader-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text-3);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -785,7 +750,7 @@ body {
   color: #d5e5ef;
   font-family: var(--font-sans);
   font-size: 15px;
-  line-height: 1.82;
+  line-height: 1.9;
   letter-spacing: 0.01em;
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -1022,9 +987,9 @@ body {
 }
 
 .seek-range {
-  --track-size: 3px;
-  --thumb-size: 11px;
-  block-size: 22px;
+  --track-size: 4px;
+  --thumb-size: 14px;
+  block-size: 26px;
 }
 
 .seek-range:disabled {
@@ -2037,6 +2002,13 @@ body {
   transition: background-color 0.16s ease, color 0.16s ease;
 }
 
+.reader-sentence:hover {
+  background: var(--accent-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-line);
+  text-underline-offset: 4px;
+}
+
 .reader-sentence.is-reading-sentence {
   background: rgba(0, 212, 255, 0.27);
   color: #ffffff;
@@ -2664,4 +2636,59 @@ body.settings-only dialog.dialog {
   .english-foot .btn {
     flex: 1 1 0;
   }
+}
+
+/* 工具区收起后保留播放器、当前文稿与摘抄入口。 */
+.reader-stripe {
+  width: 3px;
+  height: 11px;
+  align-self: center;
+  border-radius: 2px;
+  background: var(--accent);
+}
+#focus-reader[aria-pressed="true"] {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.is-focused .material-card { display: none; }
+.is-focused .reader-content {
+  inline-size: min(100%, 46rem);
+  margin-inline: auto;
+  gap: 18px;
+}
+.is-focused .reader-block-body:not([class*="type-h"]) {
+  font-size: 16px;
+  line-height: 2;
+}
+.material-actions {
+  inline-size: 100%;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+}
+.material-actions .chip-btn {
+  flex-direction: column;
+  padding: 6px 0;
+  gap: 4px;
+  line-height: 1.3;
+}
+.material-actions .chip-btn svg { inline-size: 16px; block-size: 16px; }
+.reader-block-body:focus-visible { outline-offset: -2px; }
+.player-status.is-error { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 405px) {
+  .brand-en { display: none; }
+  .topbar-actions .icon-btn { inline-size: 34px; }
+  .status-pill { max-inline-size: min(29vw, 116px); padding-inline: 7px; }
+}
+@media (max-width: 330px) {
+  .topbar .brand-mark { inline-size: 30px; block-size: 30px; flex-basis: 30px; }
+  .brand { gap: 5px; }
+  .material-actions .chip-btn { font-size: 10px; }
+  .preload-row { flex-wrap: wrap; }
+  .topbar .brand-name { font-size: 16px; }
+}
+@media (max-height: 540px) {
+  .topbar, .player { padding-block: 4px; }
+  .player { gap: 3px; }
+  .material-actions .chip-btn svg { display: none; }
 }

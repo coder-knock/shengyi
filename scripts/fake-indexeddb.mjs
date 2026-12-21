@@ -99,11 +99,9 @@ class FakeTransaction {
     return request;
   }
 
-  // 请求完成后自动提交事务
+  // 每次游标 continue 都排入微任务。等本轮微任务全部完成再提交。
   _maybeComplete() {
-    queueMicrotask(() => {
-      if (this.oncomplete) this.oncomplete();
-    });
+    setImmediate(() => this.oncomplete?.());
   }
 }
 

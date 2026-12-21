@@ -284,7 +284,7 @@ await test('getBuiltinStatus：无 Translator 时优雅降级', async () => {
 });
 
 // ---- OpenAI 兼容适配器：用本机临时 HTTP 服务模拟模型网关 ----
-const { createServer } = await import('node:http');
+const { createServer } = await import(process.argv.includes('--memory') ? './memory-http.mjs' : 'node:http');
 let gatewayMode = 'tags';
 let gatewayRequests = [];
 let gatewayInflight = 0;

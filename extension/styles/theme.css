@@ -16,7 +16,7 @@
 
   --text-1: #e9f4fa;
   --text-2: #a8c0d0;
-  --text-3: #718b9e;
+  --text-3: #8ea8bd;
 
   --accent: #00d4ff;
   --accent-strong: #63e6ff;
@@ -37,7 +37,7 @@
   --radius-lg: 20px;
   --radius-xl: 26px;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-sans: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 

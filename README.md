@@ -1,4 +1,4 @@
-# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.5
+# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.6
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-00D4FF.svg)](LICENSE)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4.svg)](extension/manifest.json)
@@ -94,7 +94,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 ### 1.2 加载扩展
 
 1. 打开 `chrome://extensions`，开启右上角「开发者模式」。
-2. 点「加载已解压的扩展程序」，选择本项目的 **`extension`** 文件夹（或解压 `shengyi-extension-1.2.0.zip` 后的文件夹）。
+2. 点「加载已解压的扩展程序」，选择本项目的 **`extension`** 文件夹（或解压 `shengyi-extension-1.2.6.zip` 后的文件夹）。
 3. 首次安装会自动打开使用指南页 `welcome/welcome.html`；把它固定到工具栏，方便随时点击。
 4. 修改任何文件后，在 `chrome://extensions` 的「声译」卡片点刷新按钮即可生效。
 
@@ -190,6 +190,9 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 
 ### 4.2 逐句朗读模式
 
+在侧栏的逐句模式下，点击原文或译文中的句子就能从该句起播，拖选文字不会触发播放。聚焦段落后按 Enter 从段首播放。进度条可用左右方向键逐片定位。点击顶栏「专注阅读」收起工具区，用 Esc 返回。
+
+
 - **切换方式**：侧边栏播放器与网页朗读条都有「按段 / 逐句」分段按钮；选择会保存到设置并同步到原文朗读。切换时保持当前段落位置，重建队列并自动按新粒度启动后台预朗诵。
 - **分句规则**：复用 `splitSentences`（中英文句末标点、收尾引号、常见缩写、小数与域名保护）；单句超过 220 字符时按逗号 / 分号 / 空格再切分，同一句的多个片段共享 `sentenceIndex`，高亮整句。
 - **高亮效果**：原文中只高亮当前句；侧边栏逐句模式下正文按句拆成 `.reader-sentence`，当前句加 `.is-reading-sentence` 高亮。翻译 / 译文朗读同样支持逐句。
@@ -211,7 +214,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
   - **`error` 也能恢复**：若任务判为 `error` 时仍有片段没合成，Service Worker 重新启动或 alarm 唤醒会把它重排进等待队列；
   - `waiting` 状态在侧边栏显示「预存暂时中断：…；正在自动重试（第 n 次），已缓存 x / y」，按钮变为「立即重试」，进度保留（不再直接显示「预存中断」）；原文朗读条显示「重试中 n」；
   - Service Worker 运行期每 20 秒调用扩展 API 保活并创建 `alarms` 心跳（`vb-prefetch-keepalive` / `vb-prefetch-retry`）；SW 被回收后由 alarms / 消息唤醒续跑；等待重试时记录新的 `bridgeUrl` 便于修复后立即恢复；
-  - **毒丸片段隔离**：只要同一批里有片段合成成功，就说明服务本身可用——此时反复失败（连续 3 批）的片段会被单独挂起并记录原因，其余片段继续合成，不再因为一个坏片段把整篇拖成「预存中断」；只有语音桥离线 / 网络异常 / 限流这类**系统性**故障才进入 `waiting` 退避；
+  - **毒丸片段隔离**：只要同一批里有片段合成成功，就说明服务本身可用——此时反复失败（连续 3 批）的片段会被单独挂起并记录原因，其余片段继续合成，不再因为一个坏片段把整篇拖成「预存中断」；其余片段完成后，暂时挂起的片段进入 `waiting`，探活成功或手动重试时再补齐；
   - 本地语音桥 `synthesize()` 对网络抖动 / 偶发无音频自动重试一次（约 450ms 间隔），明显参数错误不重试；单次超时直连 22s / 走代理 10s，客户端 28s；同一段文本的并发请求只真正合成一次（预朗诵与播放撞车时不重复打接口），同时合成上限 4 路，避免并发过高被微软限流。
   - **代理自愈**：代理端口通 ≠ 能真正转发长连接。走代理失败且判定为网络错误时，桥立刻改走直连重试（实测自愈耗时从 26s 降到 12s）；自动探测到的代理失效会被摘除并在后台重新探测其他代理，之后请求直接走直连（约 3s）；显式 `--proxy` 不自动摘除，只在单次请求内回退。
 - **分段与可停止**：进度按批次更新（如 `4 / 8 段`），侧边栏可点「停止预朗诵」，朗读条显示「预存 x/y」/「重试中 n」；停止后保留已缓存内容，按钮变为「继续预朗诵」。
@@ -343,7 +346,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 ```text
 shengyi/
 ├── extension/                      # ← 在 chrome://extensions 里加载这一层
-│   ├── manifest.json               # Manifest V3，v1.2.5（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
+│   ├── manifest.json               # Manifest V3，v1.2.6（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
 │   ├── background/
 │   │   ├── service-worker.js       # 工具栏 / 右键菜单 / 消息总线 / alarms 唤醒 / 生命周期清理
 │   │   ├── prefetch.js             # 后台分段预朗诵（批次、单段重试、waiting 自动恢复、保活）
@@ -503,6 +506,6 @@ CI 会在每次 PR 上自动跑单元测试、语法检查、凭据扫描与打�
 
 ---
 
-声译 v1.2.5 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
+声译 v1.2.6 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
 
 开源许可：[MIT](LICENSE) © 2026 声译 / 拿客声译 contributors

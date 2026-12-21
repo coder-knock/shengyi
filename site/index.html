@@ -11,6 +11,11 @@
   <link rel="stylesheet" href="./assets/site.css">
   <meta property="og:title" content="声译 · 网页朗读与翻译 Chrome 扩展">
   <meta property="og:description" content="在原文里朗读并标注：自然音色、可调语速、后台预朗诵、一键翻译、Notion 摘抄与生词词卡。">
+  <meta property="og:image" content="https://shengyi.coderknock.com/assets/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="拿客声译，网页朗读与双语对照">
+  <meta name="twitter:card" content="summary_large_image">
   <meta property="og:type" content="website">
 </head>
 <body>
@@ -21,7 +26,7 @@
       <a class="brand" href="./">
         <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-text">
-          <strong>声译</strong>
+          <strong>拿客声译</strong>
           <small>网页朗读与翻译</small>
         </span>
       </a>
@@ -51,7 +56,7 @@
             后台分段预朗诵让整篇先缓存好，之后点开就出声；还能一键翻译、把好词好句摘进 Notion。
           </p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="./download/shengyi-extension-1.2.5.zip" download>下载扩展（Chrome 商店版同款）</a>
+            <a class="btn btn-primary" href="./download/shengyi-extension-1.2.6.zip" download>下载 Chrome 扩展</a>
             <a class="btn btn-ghost" href="#start">三步上手</a>
             <a class="btn btn-ghost" href="./docs/home">阅读文档</a>
             <a class="btn btn-ghost btn-gh" href="https://github.com/coder-knock/shengyi" target="_blank" rel="noopener noreferrer">
@@ -60,7 +65,7 @@
             </a>
           </div>
           <ul class="hero-points">
-            <li>本地语音桥，只在本机合成</li>
+            <li>微软在线合成，语音缓存在本机</li>
             <li>密钥与历史都存在你自己的浏览器里</li>
             <li>无统计 SDK，不后台采集</li>
           </ul>
@@ -137,14 +142,14 @@
             <span class="step-no">1</span>
             <div>
               <h3>启动本地语音桥</h3>
-              <p>声译用 Edge TTS 合成语音，需要一个跑在本机的服务。解压后执行 <code>scripts/start-bridge.sh</code>（Windows 用 <code>.command</code> 之外的 <code>.sh</code>/PowerShell 均可），或直接 <code>python3 bridge/server.py</code>。</p>
+              <p>首次使用请下载完整工程包。macOS 可双击 <code>scripts/start-bridge.command</code>，其他系统请按文档安装 Python 依赖并启动语音桥。</p>
             </div>
           </li>
           <li>
             <span class="step-no">2</span>
             <div>
               <h3>加载扩展</h3>
-              <p>打开 <code>chrome://extensions</code> → 开启「开发者模式」→「加载已解压的扩展程序」→ 选中解压出来的 <code>extension</code> 目录。首次安装会自动打开使用指南。</p>
+              <p>打开 <code>chrome://extensions</code> → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择包含 <code>manifest.json</code> 的目录。首次安装会自动打开使用指南。</p>
             </div>
           </li>
           <li>
@@ -161,19 +166,19 @@
     <section class="section section-alt" id="download">
       <div class="wrap">
         <h2 class="section-title">下载</h2>
-        <p class="section-sub">两个包，按需要选：只要扩展用第一个；要本地语音桥就用完整工程包。</p>
+        <p class="section-sub">首次使用请选完整工程包。已启动语音桥的用户可单独更新扩展。</p>
         <div class="grid grid-2">
           <article class="card dl">
             <h3>扩展包</h3>
-            <p class="dl-meta">shengyi-extension-1.2.5.zip · 约 200 KB</p>
-            <p>只含扩展本体，用「加载已解压的扩展程序」安装（解压后选 <code>extension</code> 目录）。</p>
-            <a class="btn btn-primary" href="./download/shengyi-extension-1.2.5.zip" download>下载扩展包</a>
+            <p class="dl-meta">shengyi-extension-1.2.6.zip · 约 200 KB</p>
+            <p>只含扩展本体，用「加载已解压的扩展程序」安装（解压后选含 <code>manifest.json</code> 的目录）。</p>
+            <a class="btn btn-primary" href="./download/shengyi-extension-1.2.6.zip" download>下载扩展包</a>
           </article>
           <article class="card dl">
             <h3>完整工程包</h3>
-            <p class="dl-meta">shengyi-complete-1.2.5.zip · 约 11 MB</p>
+            <p class="dl-meta">shengyi-complete-1.2.6.zip · 约 12 MB</p>
             <p>含扩展、本地语音桥（Python）、使用文档与测试脚本，适合二次开发。</p>
-            <a class="btn btn-ghost" href="./download/shengyi-complete-1.2.5.zip" download>下载完整工程包</a>
+            <a class="btn btn-ghost" href="./download/shengyi-complete-1.2.6.zip" download>下载完整工程包</a>
           </article>
         </div>
         <p class="fineprint">Edge TTS 使用微软 Edge 在线朗读服务，需要联网；商业使用请自行确认服务条款。</p>
@@ -207,7 +212,7 @@
     <div class="wrap foot-inner">
       <div>
         <span class="brand-text">
-          <strong>声译</strong>
+          <strong>拿客声译</strong>
           <small>拿客声译 · 本地优先的网页朗读与翻译扩展</small>
         </span>
       </div>
@@ -219,7 +224,7 @@
         <a href="https://github.com/coder-knock/shengyi/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
         <a href="https://github.com/coder-knock/shengyi/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT 许可</a>
       </div>
-      <p class="foot-note">v1.2.5 · 声译让每一段文字，都有声音。· 基于 MIT 协议开源</p>
+      <p class="foot-note">v1.2.6 · 声译让每一段文字，都有声音。· 基于 MIT 协议开源</p>
     </div>
   </footer>
 </body>
