@@ -389,6 +389,19 @@ async function boostNextForSession(session, startIndex = null) {
   }
 }
 
+/**
+ * 右键菜单「在原文中朗读并标注」是否应优先读选区。
+ *
+ * Chrome 的 window.getSelection() 在用户滚离选区后仍会保留（残留选区）；
+ * 如果一律 preferSelection，就会把「页面里之前的旧选区」当成朗读内容，
+ * 看起来像从第一段重新开始。Chrome 只在右键确实落在选区上时才在菜单事件里
+ * 带上 selectionText，因此以它为准：有才读选区，否则按整页 + 当前视口段落起播。
+ */
+export function menuPrefersSelection(info) {
+  return Boolean(info && typeof info === 'object'
+    && typeof info.selectionText === 'string' && info.selectionText.trim());
+}
+
 // ---------------------------------------------------------------------------
 // 启动 / 停止原文朗读
 // ---------------------------------------------------------------------------

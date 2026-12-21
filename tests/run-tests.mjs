@@ -26,6 +26,7 @@ import {
   isRetryablePrefetchError, isPermanentPrefetchError, isSystemicPrefetchError,
   prefetchBackoffMs, prefetchWaitingDelayMs, prefetchWaitingMaxRounds, planBatchOutcome
 } from '../extension/background/prefetch.js';
+import { menuPrefersSelection } from '../extension/background/page-session.js';
 
 async function closeMockServer(server) {
   await new Promise((resolve, reject) => {
@@ -1138,6 +1139,18 @@ await test('buildVocabCardBlocks：例句、AI 解析、来源链接与间隔复
   const sourceBlock = blocks.find((block) => block.type === 'bulleted_list_item');
   assert.ok(sourceBlock.bulleted_list_item.rich_text.some((item) => item.text && item.text.link && item.text.link.url === 'https://example.com/post'));
   assert.ok(blocks.filter((block) => block.type === 'to_do').every((block) => block.to_do.checked === false));
+});
+
+await test('原文朗读右键菜单：只有右键落在选区上才优先读选区', () => {
+  // page 上下文：Chrome 不带 selectionText；页面里残留的旧选区不应被当作朗读内容
+  assert.equal(menuPrefersSelection({ menuItemId: 'vb-read-inline' }), false);
+  assert.equal(menuPrefersSelection({ menuItemId: 'vb-read-inline', selectionText: '' }), false);
+  assert.equal(menuPrefersSelection({ menuItemId: 'vb-read-inline', selectionText: '   ' }), false);
+  // selection 上下文：带 selectionText，才优先读选区
+  assert.equal(menuPrefersSelection({ menuItemId: 'vb-read-inline', selectionText: 'hello' }), true);
+  // 容错
+  assert.equal(menuPrefersSelection(null), false);
+  assert.equal(menuPrefersSelection(undefined), false);
 });
 
 console.log(`\n结果：${passed} 项通过，${failures.length} 项失败`);

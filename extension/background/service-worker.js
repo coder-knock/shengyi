@@ -10,7 +10,7 @@ import {
 } from './prefetch.js';
 import {
   startInlineReading, startInlineFromPanel, stopPageSession, handlePageRequest, handleOffscreenState,
-  getPageSession, initPageSessionHost, isRestrictedUrl
+  getPageSession, initPageSessionHost, isRestrictedUrl, menuPrefersSelection
 } from './page-session.js';
 
 const MENU_READ = 'vb-read-selection';
@@ -203,11 +203,14 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 
   if (info.menuItemId === MENU_INLINE) {
+    const preferSelection = menuPrefersSelection(info);
     if (!canRunInline(tab)) {
-      openSidePanelWithPending(tab, makePending(tab, { preferSelection: true }));
+      openSidePanelWithPending(tab, makePending(tab, { preferSelection }));
       return;
     }
-    startInlineReading(tab, { preferSelection: true }).catch(() => {});
+    // 只有右键确实落在选区上才优先读选区；page 上下文里即使页面残留着旧选区，
+    // 也按整页从当前视口段落起播，避免看起来「跳回第一段」。
+    startInlineReading(tab, { preferSelection }).catch(() => {});
     return;
   }
 
