@@ -198,7 +198,7 @@
 - 权限：`sidePanel`、`storage`、`scripting`、`tabs`、`contextMenus`、`offscreen`、`alarms`；`host_permissions: <all_urls>` 用于页面提取与本地语音桥 / 翻译 / Notion 请求。
 - 本地语音桥只监听 `127.0.0.1`，校验 `Host` 为回环地址且 `Origin` 为 `chrome-extension://`（或无 Origin 的本机工具），拒绝网页来源；限制请求体、文本长度与参数格式。
 - 所有来自网页 / AI / Notion 的文本通过 `textContent` 写入；链接只使用已知的 Notion 返回 URL 或当前页面 URL；扩展页 CSP 仅允许本地脚本。
-- 自动化验证：`node tests/run-tests.mjs`（56 项，含纯逻辑、英语分析 / 历史、词卡块、预朗诵重试策略、右键菜单选区判定）、`python3 tests/test_bridge.py`（33 项）、`node scripts/verify-prefetch-recovery.mjs`（预朗诵重试与恢复的端到端验收：用可切换状态的假语音桥驱动真实后台状态机，验证「桥离线 → 持续退避不被判死」「桥恢复 → 自动继续合成」「坏片段挂起 → 恢复后复活重试」）；真实 Chrome for Testing 加载扩展验证原文朗读 / 选段 / 逐句 / 后台预朗诵 / 设置窗口 / 缓存管理（见 `README.md` 第 9 节）。
+- 自动化验证：`node tests/run-tests.mjs`（57 项，含纯逻辑、英语分析 / 历史、词卡块、预朗诵重试策略、右键菜单选区判定、原文朗读会话设置合并）、`python3 tests/test_bridge.py`（33 项）、`node scripts/verify-prefetch-recovery.mjs`（预朗诵重试与恢复的端到端验收：用可切换状态的假语音桥驱动真实后台状态机，验证「桥离线 → 持续退避不被判死」「桥恢复 → 自动继续合成」「坏片段挂起 → 恢复后复活重试」）；真实 Chrome for Testing 加载扩展验证原文朗读 / 选段 / 逐句 / 后台预朗诵 / 设置窗口 / 缓存管理（见 `README.md` 第 9 节）。
 
 ## 9. 修改架构图
 

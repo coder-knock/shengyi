@@ -255,10 +255,77 @@
     && typeof CSS !== 'undefined' && CSS
     && Boolean(CSS.highlights);
 
+  let staleNoticeShown = false;
+
+  /** 扩展被重新加载 / 更新后，旧内容脚本的 chrome.runtime 会失效（context invalidated）。 */
+  function extensionContextDead(error) {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id) return true;
+    } catch (err) {
+      return true;
+    }
+    return /Extension context invalidated/i.test(String((error && error.message) || error || ''));
+  }
+
+  /** 旧注入的朗读条已无法与后台通信：移除僵尸界面并提示刷新，避免点了按钮毫无反应。 */
+  function handleDeadContext() {
+    const wasVisible = Boolean(host && host.isConnected);
+    try {
+      teardown();
+    } catch (error) {
+      // 忽略
+    }
+    if (wasVisible) showStaleNotice();
+  }
+
+  function showStaleNotice() {
+    if (staleNoticeShown) return;
+    staleNoticeShown = true;
+    try {
+      const container = document.createElement('div');
+      container.id = `${HOST_ID}-stale`;
+      container.setAttribute('data-shengyi-ui', 'true');
+      const root = container.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = `
+        :host { all: initial; }
+        .box { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2147483647;
+          width: min(560px, calc(100vw - 24px)); box-sizing: border-box; display: flex; align-items: center; gap: 12px;
+          padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(0, 212, 255, 0.35);
+          background: rgba(7, 20, 31, 0.96); color: #e9f4fb;
+          font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+        .msg { flex: 1; min-width: 0; }
+        button { flex: none; border: 1px solid rgba(255, 255, 255, 0.22); background: transparent; color: #e9f4fb;
+          border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer; }
+        button:hover { background: rgba(255, 255, 255, 0.08); }
+      `;
+      const box = document.createElement('div');
+      box.className = 'box';
+      const msg = document.createElement('span');
+      msg.className = 'msg';
+      msg.textContent = '声译已更新，当前朗读条已失效。请刷新页面后重新开始朗读。';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '知道了';
+      btn.addEventListener('click', () => container.remove());
+      box.append(msg, btn);
+      root.append(style, box);
+      (document.documentElement || document.body).append(container);
+    } catch (error) {
+      // 忽略提示创建失败
+    }
+  }
+
   function sendMessage(message) {
     try {
-      return chrome.runtime.sendMessage(message).catch(() => null);
+      const result = chrome.runtime.sendMessage(message);
+      if (!result || typeof result.catch !== 'function') return Promise.resolve(result);
+      return result.catch((error) => {
+        if (extensionContextDead(error)) handleDeadContext();
+        return null;
+      });
     } catch (error) {
+      if (extensionContextDead(error)) handleDeadContext();
       return Promise.resolve(null);
     }
   }
@@ -498,6 +565,15 @@
 
   function ensureUi() {
     if (host && host.isConnected) return;
+    // 扩展更新 / 重载后旧内容脚本的朗读条、图标层、失效提示可能还留在页面里：
+    // 新建前先清理不属于当前实例的旧界面，避免僵尸条叠在新条上或挡住点击。
+    try {
+      document.querySelectorAll(`[data-shengyi-ui="true"], #${HOST_ID}, #${ICON_HOST_ID}`).forEach((el) => {
+        if (el !== host && el !== iconHost) el.remove();
+      });
+    } catch (error) {
+      // 忽略清理失败
+    }
     const container = document.createElement('div');
     container.id = HOST_ID;
     container.setAttribute('data-shengyi-ui', 'true');

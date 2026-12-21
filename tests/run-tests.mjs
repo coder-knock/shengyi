@@ -26,7 +26,7 @@ import {
   isRetryablePrefetchError, isPermanentPrefetchError, isSystemicPrefetchError,
   prefetchBackoffMs, prefetchWaitingDelayMs, prefetchWaitingMaxRounds, planBatchOutcome
 } from '../extension/background/prefetch.js';
-import { menuPrefersSelection } from '../extension/background/page-session.js';
+import { menuPrefersSelection, sessionSpeechForSettings } from '../extension/background/page-session.js';
 
 async function closeMockServer(server) {
   await new Promise((resolve, reject) => {
@@ -1151,6 +1151,33 @@ await test('原文朗读右键菜单：只有右键落在选区上才优先读�
   // 容错
   assert.equal(menuPrefersSelection(null), false);
   assert.equal(menuPrefersSelection(undefined), false);
+});
+
+await test('原文朗读会话：设置变化时按当前语种重新取分语言语速与音色', () => {
+  const settings = normalizeSettings({
+    rate: 1,
+    autoVoice: true,
+    autoRateByLanguage: true,
+    languageRates: { zh: 1.3, en: 0.8, ja: 1, ko: 1, fr: 1, de: 1, es: 1 },
+    languageVoices: { zh: 'zh-CN-YunxiNeural', en: 'en-US-GuyNeural' }
+  });
+  const enSession = { lang: 'en', voice: 'en-US-AriaNeural', rate: 1 };
+  const en = sessionSpeechForSettings(enSession, settings);
+  assert.equal(en.rate, 0.8);
+  assert.equal(en.voice, 'en-US-GuyNeural');
+  const zhSession = { lang: 'zh', voice: 'zh-CN-XiaoxiaoNeural', rate: 1 };
+  assert.equal(sessionSpeechForSettings(zhSession, settings).rate, 1.3);
+  // 关闭「切换语言时自动应用」：保留会话当前值，不覆盖朗读条上的手动调整
+  const manual = normalizeSettings({
+    rate: 1,
+    autoVoice: false,
+    autoRateByLanguage: false,
+    languageRates: { zh: 1.3, en: 0.8 },
+    languageVoices: { zh: 'zh-CN-YunxiNeural', en: 'en-US-GuyNeural' }
+  });
+  const kept = sessionSpeechForSettings(enSession, manual);
+  assert.equal(kept.rate, 1);
+  assert.equal(kept.voice, 'en-US-AriaNeural');
 });
 
 console.log(`\n结果：${passed} 项通过，${failures.length} 项失败`);

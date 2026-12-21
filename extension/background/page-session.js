@@ -5,7 +5,9 @@
 import {
   buildReadingChunks, normalizeBlocks, detectLang, blocksToText, shortHash, clip
 } from '../lib/text.js';
-import { loadSettings, saveSettings, applyManualSpeechChoice, clampRate, toEdgeRate, VOICE_CATALOG_KEY } from '../lib/settings.js';
+import {
+  loadSettings, saveSettings, normalizeSettings, applyManualSpeechChoice, clampRate, toEdgeRate, VOICE_CATALOG_KEY
+} from '../lib/settings.js';
 import {
   CURATED_VOICES, mergeCatalog, optionLabel, DEFAULT_VOICE_ZH, DEFAULT_VOICE_EN
 } from '../lib/voices.js';
@@ -87,6 +89,53 @@ function chooseRateForLang(lang, settings) {
     return clampRate(settings.languageRates[lang]);
   }
   return clampRate(settings.rate);
+}
+
+/**
+ * 根据最新设置推导「原文朗读会话」应使用的音色与语速（纯函数，便于单测）。
+ * - 「切换语言时自动应用」（autoVoice / autoRateByLanguage）开启时，按当前会话语种取分语言配置；
+ * - 关闭时保留会话当前值，不打断用户手动在朗读条上做的调整。
+ */
+export function sessionSpeechForSettings(session, settings) {
+  if (!session || !settings) return { voice: session ? session.voice : '', rate: session ? session.rate : 1 };
+  const nextVoice = settings.autoVoice !== false ? chooseVoiceForLang(session.lang, settings) : session.voice;
+  const languageRate = settings.languageRates ? settings.languageRates[session.lang] : undefined;
+  const nextRate = settings.autoRateByLanguage !== false && languageRate !== undefined
+    ? clampRate(languageRate)
+    : session.rate;
+  return { voice: nextVoice || session.voice, rate: nextRate };
+}
+
+/**
+ * 把本地设置变化应用到正在进行的原文朗读会话。
+ *
+ * 背景：原文朗读的会话在启动时快照了音色与语速；用户在设置里改了分语言语速 / 音色后，
+ * 正在播的会话仍是旧值（朗读条显示的还是旧语速）。监听 chrome.storage.local 的 vb_settings
+ * 变化，按会话语言重新计算并下发给 Offscreen，使新配置立即生效。
+ */
+async function applySettingsToActiveSession(rawSettings) {
+  const session = await getSession();
+  if (!session) return;
+  const settings = normalizeSettings(rawSettings);
+  const next = sessionSpeechForSettings(session, settings);
+  const voiceChanged = Boolean(next.voice) && next.voice !== session.voice;
+  const rateChanged = Math.abs(next.rate - session.rate) > 1e-9;
+  if (!voiceChanged && !rateChanged) return;
+  session.voice = next.voice;
+  session.rate = next.rate;
+  session.updatedAt = Date.now();
+  await saveSession();
+  if (lastPlayerState) lastPlayerState = { ...lastPlayerState, voice: session.voice, rate: session.rate };
+  if (await hasOffscreenDocument()) {
+    if (rateChanged) {
+      await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'setRate', rate: session.rate }).catch(() => {});
+    }
+    if (voiceChanged) {
+      await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'setVoice', voice: session.voice }).catch(() => {});
+    }
+  }
+  await sendTab(session.tabId, { type: 'VB_PAGE_STATE', state: combinedState(session) });
+  if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
 }
 
 /**
@@ -820,7 +869,17 @@ function samePath(a, b) {
   }
 }
 
+let settingsWatchBound = false;
+
 export function initPageSessionHost() {
+  // 设置变化（分语言语速 / 音色等）即时应用到正在进行的原文朗读会话。
+  if (!settingsWatchBound && chrome.storage && chrome.storage.onChanged) {
+    settingsWatchBound = true;
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== 'local' || !changes || !changes.vb_settings) return;
+      applySettingsToActiveSession(changes.vb_settings.newValue).catch(() => {});
+    });
+  }
   if (chrome.tabs && chrome.tabs.onRemoved) {
     chrome.tabs.onRemoved.addListener((tabId) => {
       getSession().then((session) => {

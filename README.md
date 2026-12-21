@@ -182,6 +182,8 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 
 - **默认入口**：点击工具栏图标直接在原文中启动；有选中文字时读选区，否则提取整页正文。受限页面（`chrome://`、扩展商店、`file://`、PDF）自动回退到侧边栏。
 - **从当前视口起播**：整页朗读时默认从**页面当前正在展示的那一段**开始（而不是永远从第一段开始），滚动到哪儿就从哪儿听；判定规则是「视口里最靠上、且开头就在视口内的段落」——长段落首行已滚出视口时仍算它，只在顶部露出尾巴的上一段会被跳过。读选区时仍从选区开头开始：**工具栏图标**在页面有选中文字时优先读选区；**右键菜单「在原文中朗读并标注」**只有在右键落在选区上（菜单带选中文本）时才读选区，在页面其他位置点它一律按整页从当前视口段落起播，页面里残留的旧选区不会影响起播位置。
+- **设置即时生效**：正在原文朗读时在设置里修改分语言语速 / 音色并保存，会话会立刻按当前朗读语言重新取配置（自动重合成当前段），不必重新开始朗读。
+- **扩展更新后的旧朗读条**：升级 / 重载扩展后，已注入旧页面的朗读条会与后台失联；此时点它的按钮不会毫无反应——旧条会被移除并提示「请刷新页面后重新开始朗读」。
 - **段落前的播放小图标**：每个可朗读段落前有一个半透明圆形播放键，鼠标悬停变亮，点击即从该段开始朗读；当前正在朗读的段落显示为动态声波图标。图标放在独立的 Shadow DOM 覆盖层里按文档坐标定位，**不修改网页正文 DOM**；它们不进入页面的 Tab 顺序（避免给长文章插入几百个焦点停靠点），键盘用户仍可用朗读条控制。直接点击段落文字同样可以起播。
 - **原文定位**：把页面可见文本压成紧凑串并建立字符到 DOM 的映射；段落按提取顺序依次匹配，句子 / 长句片段在段内匹配。隐藏元素、站点导航、朗读条自身不参与映射。
 - **标注方式**：`::highlight(shengyi-current)` 青色高亮当前段 / 句并加下划线，`::highlight(shengyi-read)` 保留很淡的已读标记；页面其余文字、排版与交互不受影响。
@@ -380,7 +382,7 @@ shengyi/
 │   ├── pyproject.toml              # uv 依赖声明（运行时 + dev 工具链）
 │   └── shengyi-tts-bridge.spec     # PyInstaller 打包规则（收集 CA 证书、aiohttp 子模块）
 ├── scripts/                        # start-bridge / build-bridge / build-preview / package / build-site / publish-wiki / verify-bridge
-├── tests/                          # run-tests.mjs（56 项）/ site-cache.test.mjs 等 27 项 / test_bridge.py（33 项）/ panel-dom 与 site-reuse-panel 面板验收 / fixtures
+├── tests/                          # run-tests.mjs（57 项）/ site-cache.test.mjs 等 27 项 / test_bridge.py（33 项）/ panel-dom 与 site-reuse-panel 面板验收 / fixtures
 ├── .github/                        # CI 工作流、Issue / PR 模板、SECURITY
 ├── LICENSE                         # MIT 协议
 ├── CONTRIBUTING.md                 # 贡献指南（分支 / 提交规范 / PR 流程 / 测试写法）
@@ -403,7 +405,7 @@ shengyi/
 本扩展不需要构建，改完文件后在 `chrome://extensions` 点刷新即可。
 
 ```bash
-npm run test:all          # 全部测试：56 项逻辑 + 2 项品牌 + 27 项模块测试 + 33 项语音桥
+npm run test:all          # 全部测试：57 项逻辑 + 2 项品牌 + 27 项模块测试 + 33 项语音桥
 npm run test:panel        # 面板 DOM 验收：缓存管理的站点/AI 分析 / 英语分析复用 / 站点识别复用
 npm run test:recovery     # 预朗诵重试与恢复的端到端验收（假语音桥驱动真实状态机）
 npm run test:recovery:chrome  # 同上，但在真实 Chrome 里跑（需 CHROME_PATH 指向 Chrome）
@@ -439,7 +441,7 @@ bash scripts/package.sh
   - 英语词卡（预览 Mock，真实 AI / Notion 请求结构）：带入英文段落（289 字，非中文）→ AI 返回 2 个短语 + 3 个单词共 5 张卡（新词 5）；第二次分析基于历史变为「复习 5」；未配置词卡库时提示并自动打开「设置 → Notion」；新建「声译词卡」库后保存 5 张卡成功，请求属性含 15 个字段（词卡 / 类型 / 释义 / 音标 / 词性 / 例句 / AI 解析 / 级别 / 状态 / 来源 / 来源链接 / 首次遇到 / 最近出现 / 出现次数 / 复习检查），正文子块为 `quote, paragraph, bulleted_list_item, heading_3, to_do × 3`；历史更新为「学习中 5」。
   - 缓存管理回归：预览端到端生成 13 条语音与 13 条翻译缓存；语音缓存按音色筛选、搜索「耳朵」得到 2 条、勾选删除 1 条后列表与计数同步减为 12，并提示「已删除 1 条语音缓存」；翻译缓存切换到翻译页签后显示译文 / 原文 / 语言 / 引擎，删除 1 条后设置摘要同步更新；「清空本类全部」进入二次确认并在切页签时自动复位；关闭缓存弹窗后设置弹窗仍保持打开。
   - 既有回归：语音服务检查在线（Edge TTS 7.4.2）；真实播放中英文 Edge TTS、真实 MyMemory 翻译、Notion 模拟保存、设置 4 标签与摘抄弹窗均无控制台错误。
-- **预览 Mock 端到端**：后台分段预朗诵写入真实 IndexedDB；逐句切换、句级高亮、播放/暂停、刷新后「直接播放」与离线直读均通过；`node tests/run-tests.mjs` 56 项、`node --test tests/*.test.mjs` 27 项（含站点识别缓存与 AI 分析缓存）、`python3 tests/test_bridge.py` 33 项通过；面板 DOM 验收 `node tests/panel-dom.mjs` 与站点复用验收 `node tests/site-reuse-panel.mjs` 通过（站点画像 / 页面朗读稿复用、沿用记住的语言段、手动提取强制刷新、英语分析复用 / 重新分析、缓存管理四页签删除与清空）；预朗诵恢复验收 `node scripts/verify-prefetch-recovery.mjs` 通过（桥离线不判死 / 桥恢复自动继续 / 坏片段复活重试）。
+- **预览 Mock 端到端**：后台分段预朗诵写入真实 IndexedDB；逐句切换、句级高亮、播放/暂停、刷新后「直接播放」与离线直读均通过；`node tests/run-tests.mjs` 57 项、`node --test tests/*.test.mjs` 27 项（含站点识别缓存与 AI 分析缓存）、`python3 tests/test_bridge.py` 33 项通过；面板 DOM 验收 `node tests/panel-dom.mjs` 与站点复用验收 `node tests/site-reuse-panel.mjs` 通过（站点画像 / 页面朗读稿复用、沿用记住的语言段、手动提取强制刷新、英语分析复用 / 重新分析、缓存管理四页签删除与清空）；预朗诵恢复验收 `node scripts/verify-prefetch-recovery.mjs` 通过（桥离线不判死 / 桥恢复自动继续 / 坏片段复活重试）。
 - **正文提取**：四个 fixture 与示例文章在真实 Chrome DOM 中全部符合预期。
 - **语音桥**：真实 Edge TTS 单段耗时随网络波动（实测约 1–13 秒），后台预朗诵、预取与并发去重可显著降低等待。
 

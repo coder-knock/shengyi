@@ -548,7 +548,6 @@ function voiceForSpeechLang(lang, settings = state.settings) {
 function rateForSpeechLang(lang, settings = state.settings) {
   const rates = (settings && settings.languageRates) || {};
   if (rates[lang] !== undefined && rates[lang] !== null) return clampRate(rates[lang]);
-  if (lang !== 'en' && rates.en !== undefined) return clampRate(rates.en);
   return clampRate(settings.rate);
 }
 
