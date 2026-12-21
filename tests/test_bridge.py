@@ -81,9 +81,122 @@ class BridgeUnitTests(unittest.TestCase):
         self.assertEqual(bridge.friendly_tts_error(OSError("Cannot connect to host"))[0], "TTS_NETWORK")
 
 
+class BridgeConcurrencyTests(unittest.TestCase):
+    """并发合并与共享运行时：同 key 只合成一次；音色列表只抓一次。"""
+
+    def test_inflight_event_is_set_before_removal(self):
+        """等待者必须先被唤醒，再从登记表移除，否则中间到达的请求会重复合成。"""
+        import inspect
+
+        source = inspect.getsource(bridge.synthesize_coalesced)
+        set_pos = source.index("entry.event.set()")
+        pop_pos = source.index("_INFLIGHT.pop(key, None)")
+        self.assertLess(set_pos, pop_pos, "应先 event.set() 再 _INFLIGHT.pop()")
+
+    def test_same_key_requests_are_coalesced(self):
+        """5 个并发同 key 请求应只触发 1 次真实合成。"""
+        calls = []
+        original = bridge.synthesize
+
+        def fake_synthesize(text, voice, rate, pitch):
+            calls.append(text)
+            time.sleep(0.15)
+            return b"fake-audio"
+
+        bridge.synthesize = fake_synthesize
+        bridge.TTS_CACHE._data.clear()
+        bridge.TTS_CACHE._bytes = 0
+        try:
+            results = []
+            lock = threading.Lock()
+
+            def worker():
+                audio, hit = bridge.synthesize_coalesced("same-key", "同 key 文本", "zh-CN-XiaoxiaoNeural", "+0%", "+0Hz")
+                with lock:
+                    results.append((audio, hit))
+
+            threads = [threading.Thread(target=worker) for _ in range(5)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+            self.assertEqual(len(calls), 1, "同 key 并发应只合成一次，实际 {} 次".format(len(calls)))
+            self.assertEqual(len(results), 5)
+            for audio, _hit in results:
+                self.assertEqual(audio, b"fake-audio")
+        finally:
+            bridge.synthesize = original
+            bridge.TTS_CACHE._data.clear()
+            bridge.TTS_CACHE._bytes = 0
+
+    def test_voice_cache_coalesces_concurrent_fetches(self):
+        """并发请求音色列表时只应发起一次网络抓取。"""
+        cache = bridge.VoiceCache()
+        calls = []
+
+        def fake_fetch(waiter):
+            calls.append(1)
+            time.sleep(0.12)
+            voices = [{"shortName": "zh-CN-XiaoxiaoNeural"}]
+            waiter.voices = (voices, True)
+            return voices, True
+
+        cache._fetch = fake_fetch
+        results = []
+        lock = threading.Lock()
+
+        def worker():
+            voices, fresh = cache.get(refresh=True)
+            with lock:
+                results.append((voices, fresh))
+
+        threads = [threading.Thread(target=worker) for _ in range(5)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(len(calls), 1, "并发音色请求应只抓取一次，实际 {} 次".format(len(calls)))
+        self.assertEqual(len(results), 5)
+        for voices, _fresh in results:
+            self.assertEqual(len(voices), 1)
+
+    def test_voice_cache_retries_after_failed_leader(self):
+        """领头的抓取失败时，等待者应接手重试，而不是全部退化到兜底列表。"""
+        cache = bridge.VoiceCache()
+        attempts = []
+
+        def flaky_fetch(waiter):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise RuntimeError("模拟首次失败")
+            voices = [{"shortName": "zh-CN-YunxiNeural"}]
+            waiter.voices = (voices, True)
+            return voices, True
+
+        cache._fetch = flaky_fetch
+        results = []
+        lock = threading.Lock()
+
+        def worker():
+            voices, fresh = cache.get(refresh=True)
+            with lock:
+                results.append((voices, fresh))
+
+        threads = [threading.Thread(target=worker) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertGreaterEqual(len(attempts), 2, "失败后应有等待者接手重试")
+        live = [r for r in results if r[1] and r[0] and r[0][0].get("shortName") == "zh-CN-YunxiNeural"]
+        self.assertTrue(live, "应有请求拿到重试后的真实音色，而非全部兜底")
+
+
 class BridgeProxyProbeTests(unittest.TestCase):
     """代理探测：必须廉价粗筛 + 后台执行，绝不阻塞服务启动。"""
-
     def setUp(self):
         self._saved = (bridge.PROXY, bridge._PROXY_RESOLVED, bridge._PROXY_WAIT_MAX)
         bridge.PROXY = None

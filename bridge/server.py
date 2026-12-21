@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import json
 import os
+import queue
 import re
 import socket
 import urllib.parse
@@ -52,6 +53,8 @@ MAX_TEXT_CHARS = 2500
 MAX_BODY_BYTES = 32 * 1024
 # 同时向微软朗读服务发起的合成上限：预朗诵默认 2 并发，留出余量又避免被限流。
 MAX_CONCURRENT_SYNTH = 4
+# HTTP 处理线程池大小：HTTP/1.1 keep-alive 会让线程随连接驻留，需要有上限。
+MAX_HTTP_WORKERS = 16
 # 单个连接读取请求体的最长等待时间，避免慢客户端长期占住工作线程。
 SOCKET_TIMEOUT_SECONDS = 20
 VOICE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,24}){2,4}$")
@@ -374,44 +377,104 @@ class TTSCache:
             return {"entries": len(self._data), "bytes": self._bytes}
 
 
+class _VoiceFetch:
+    """一次音色列表抓取的结果句柄，供并发请求共享。"""
+
+    __slots__ = ("event", "voices", "error")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.voices: Optional[Tuple[list, bool]] = None
+        self.error: Optional[BaseException] = None
+
+
 class VoiceCache:
-    """音色列表缓存，避免每次打开设置都访问网络。"""
+    """音色列表缓存，避免每次打开设置都访问网络。
+
+    并发请求合并：多个请求同时问「音色列表」时，只发一次网络请求，
+    其余等待同一个结果（与音频合成的合并策略一致）。
+    """
 
     def __init__(self, ttl_seconds: int = 6 * 3600) -> None:
         self._ttl = ttl_seconds
         self._data: Optional[Tuple[float, list]] = None
         self._lock = threading.Lock()
+        self._inflight: Optional[_VoiceFetch] = None
 
     def get(self, refresh: bool = False) -> Optional[Tuple[list, bool]]:
-        with self._lock:
-            if not refresh and self._data is not None and time.time() - self._data[0] < self._ttl:
-                return list(self._data[1]), False
-        try:
-            raw = asyncio.run(_with_timeout(edge_tts.list_voices(proxy=resolve_proxy()), 25))
-            voices = []
-            for item in raw:
-                voices.append(
-                    {
-                        "shortName": item.get("ShortName", ""),
-                        "gender": item.get("Gender", ""),
-                        "locale": item.get("Locale", ""),
-                        "friendlyName": item.get("FriendlyName", ""),
-                        "personalities": (item.get("VoiceTag") or {}).get("VoicePersonalities") or [],
-                    }
-                )
-            voices = [v for v in voices if v["shortName"]]
-            if not voices:
-                raise RuntimeError("empty voice list")
+        """取音色列表。
+
+        并发请求会合并成一次网络抓取；若这次抓取失败，等待者会依次接手重试
+        （最多两轮），避免「一次网络抖动让所有并发请求一起退化到兜底列表」。
+        """
+        for _attempt in range(2):
             with self._lock:
-                self._data = (time.time(), voices)
-            return list(voices), True
-        except Exception as exc:  # 网络失败时退回兜底或旧缓存
-            with self._lock:
-                if self._data is not None:
+                if not refresh and self._data is not None and time.time() - self._data[0] < self._ttl:
                     return list(self._data[1]), False
-            if VERBOSE:
-                sys.stderr.write("[voices] fallback: {}\n".format(exc))
-            return [dict(v) for v in FALLBACK_VOICES], False
+                # 已有请求在取音色：直接等它的结果，不重复打网络
+                if self._inflight is not None:
+                    waiter = self._inflight
+                    owner = False
+                else:
+                    waiter = _VoiceFetch()
+                    self._inflight = waiter
+                    owner = True
+
+            if not owner:
+                waiter.event.wait(timeout=30)
+                if waiter.voices is not None:
+                    return list(waiter.voices[0]), waiter.voices[1]
+                # 前一个抓取失败了：轮到自己接手再试一次
+                continue
+
+            try:
+                result = self._fetch(waiter)
+            except Exception as exc:
+                waiter.error = exc
+                if VERBOSE:
+                    sys.stderr.write("[voices] fallback: {}\n".format(exc))
+                result = self._fallback()
+            finally:
+                with self._lock:
+                    if self._inflight is waiter:
+                        self._inflight = None
+                waiter.event.set()
+            return result
+        return self._fallback()
+
+    def _fetch(self, waiter: _VoiceFetch) -> Tuple[list, bool]:
+        proxy = resolve_proxy()
+
+        async def _list() -> list:
+            connector = await ASYNC._connector_for(proxy)
+            return await edge_tts.list_voices(connector=connector, proxy=proxy)
+
+        raw = ASYNC.run(lambda: _with_timeout(_list(), 25), timeout=28)
+        voices = []
+        for item in raw:
+            voices.append(
+                {
+                    "shortName": item.get("ShortName", ""),
+                    "gender": item.get("Gender", ""),
+                    "locale": item.get("Locale", ""),
+                    "friendlyName": item.get("FriendlyName", ""),
+                    "personalities": (item.get("VoiceTag") or {}).get("VoicePersonalities") or [],
+                }
+            )
+        voices = [v for v in voices if v["shortName"]]
+        if not voices:
+            raise RuntimeError("empty voice list")
+        with self._lock:
+            self._data = (time.time(), voices)
+        waiter.voices = (list(voices), True)
+        return list(voices), True
+
+    def _fallback(self) -> Tuple[list, bool]:
+        """网络失败时退回兜底或旧缓存。"""
+        with self._lock:
+            if self._data is not None:
+                return list(self._data[1]), False
+        return [dict(v) for v in FALLBACK_VOICES], False
 
     def count(self) -> int:
         with self._lock:
@@ -423,6 +486,106 @@ VOICE_CACHE = VoiceCache()
 
 
 # ---------------------------------------------------------------------------
+# 共享异步运行时
+# ---------------------------------------------------------------------------
+# 之前的做法是每个合成请求各自 asyncio.run()：每次都新建 event loop、
+# 新建 aiohttp 连接器，DNS 解析结果无法在请求之间复用。
+# 改为「一个后台事件循环 + 按代理分组共享连接器」之后：
+#   - DNS 解析走连接器缓存（speech.platform.bing.com 只解析一次）；
+#   - 事件循环只建一次，省去每请求的 loop 创建与销毁；
+#   - 所有 aiohttp 回调集中在一个线程，减少 GIL 竞争与跨线程唤醒开销。
+class AsyncRuntime:
+    """单例：后台事件循环 + 共享 aiohttp 连接器（按代理分组）。"""
+
+    def __init__(self) -> None:
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._thread: Optional[threading.Thread] = None
+        self._connectors: Dict[str, Any] = {}
+        self._lock = threading.Lock()
+
+    # -- 生命周期 ----------------------------------------------------------
+    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
+        with self._lock:
+            if self._loop is not None:
+                return self._loop
+            loop = asyncio.new_event_loop()
+            self._loop = loop
+            thread = threading.Thread(target=self._run_loop, args=(loop,), name="tts-async", daemon=True)
+            thread.start()
+            self._thread = thread
+            return loop
+
+    @staticmethod
+    def _run_loop(loop: asyncio.AbstractEventLoop) -> None:
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_forever()
+        finally:
+            try:
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            except Exception:
+                pass
+            loop.close()
+
+    def shutdown(self) -> None:
+        with self._lock:
+            loop = self._loop
+            self._loop = None
+            self._thread = None
+            self._connectors = {}
+        if loop is not None:
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except RuntimeError:
+                pass
+
+    # -- 连接器 ------------------------------------------------------------
+    async def _connector_for(self, proxy: Optional[str]) -> Any:
+        """按代理取（或建）共享连接器。
+
+        代理变了必须换连接器：连接池里的连接是连到某个代理的，
+        复用旧代理的连接会导致请求走错通道。
+        """
+        import aiohttp
+
+        key = proxy or ""
+        connector = self._connectors.get(key)
+        if connector is not None and not connector.closed:
+            return connector
+        connector = aiohttp.TCPConnector(
+            limit=MAX_CONCURRENT_SYNTH * 2,
+            limit_per_host=MAX_CONCURRENT_SYNTH * 2,
+            ttl_dns_cache=300,
+            use_dns_cache=True,
+            enable_cleanup_closed=True,
+        )
+        self._connectors[key] = connector
+        return connector
+
+    # -- 对外接口 ----------------------------------------------------------
+    def run(self, factory: Any, timeout: float) -> Any:
+        """在共享事件循环上执行一个协程工厂，超时则取消。
+
+        factory 是一个无参可调用对象，返回待执行的协程；
+        把它放在循环内构造，可以确保协程在正确的事件循环里创建。
+        """
+        loop = self._ensure_loop()
+        future = asyncio.run_coroutine_threadsafe(self._guarded(factory), loop)
+        try:
+            return future.result(timeout=timeout)
+        except BaseException:
+            future.cancel()
+            raise
+
+    @staticmethod
+    async def _guarded(factory: Any) -> Any:
+        return await factory()
+
+
+ASYNC = AsyncRuntime()
+
+
+# ---------------------------------------------------------------------------
 # 业务逻辑
 # ---------------------------------------------------------------------------
 async def _with_timeout(coro: Any, seconds: float) -> Any:
@@ -430,7 +593,11 @@ async def _with_timeout(coro: Any, seconds: float) -> Any:
 
 
 async def _synthesize_async(text: str, voice: str, rate: str, pitch: str) -> bytes:
-    communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, proxy=resolve_proxy())
+    proxy = resolve_proxy()
+    connector = await ASYNC._connector_for(proxy)
+    communicate = edge_tts.Communicate(
+        text, voice, rate=rate, pitch=pitch, proxy=proxy, connector=connector
+    )
     buffer = bytearray()
     async for chunk in communicate.stream():
         if chunk.get("type") == "audio" and chunk.get("data"):
@@ -444,7 +611,11 @@ def synthesize(text: str, voice: str, rate: str, pitch: str) -> bytes:
     last_error: Optional[BaseException] = None
     for attempt in range(attempts):
         try:
-            audio = asyncio.run(_with_timeout(_synthesize_async(text, voice, rate, pitch), 22))
+            # 22 秒为合成本身的超时，外层再多给 3 秒用于排队与取消。
+            audio = ASYNC.run(
+                lambda: _with_timeout(_synthesize_async(text, voice, rate, pitch), 22),
+                timeout=25,
+            )
             if audio:
                 return audio
             last_error = RuntimeError("No audio was received.")
@@ -554,9 +725,11 @@ def synthesize_coalesced(key: str, text: str, voice: str, rate: str, pitch: str)
         entry.error = exc
         raise
     finally:
+        # 先唤醒等待者、再移出登记表：这样在「唤醒」与「移出」之间到达的新请求
+        # 仍能挂到同一个句柄上直接复用结果，而不是又合成一遍。
+        entry.event.set()
         with _INFLIGHT_LOCK:
             _INFLIGHT.pop(key, None)
-        entry.event.set()
 
 
 def friendly_tts_error(exc: BaseException) -> Tuple[str, str]:
@@ -583,6 +756,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
     server_version = "ShengyiVoiceBridge/" + VERSION
     sys_version = ""
     timeout = SOCKET_TIMEOUT_SECONDS
+    # 关闭 Nagle 算法：/health 这类小响应会被拆成多个 TCP 段，
+    # 开着 Nagle 会为了凑满 MSS 而多等一个 RTT（实测可差几毫秒）。
+    disable_nagle_algorithm = True
 
     # -- 基础工具 ----------------------------------------------------------
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -789,8 +965,57 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
 
 class BridgeServer(ThreadingHTTPServer):
+    """有界线程池的 HTTP 服务器。
+
+    标准库的 ThreadingHTTPServer 是「一个连接一个线程」且不设上限：
+    HTTP/1.1 keep-alive 会让线程随连接长期驻留，连接一多就无限增长。
+    这里改成固定大小的线程池，超出的连接排队等待空闲线程。
+    """
+
     daemon_threads = True
     allow_reuse_address = True
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._max_workers = int(kwargs.pop("max_workers", MAX_HTTP_WORKERS))
+        self._jobs: "queue.Queue[Optional[Tuple[Any, Any]]]" = queue.Queue()
+        self._workers: list[threading.Thread] = []
+        self._started = False
+        super().__init__(*args, **kwargs)
+        self.timeout = SOCKET_TIMEOUT_SECONDS
+
+    # -- 线程池 ------------------------------------------------------------
+    def _ensure_pool(self) -> None:
+        if self._started:
+            return
+        self._started = True
+        for index in range(self._max_workers):
+            worker = threading.Thread(target=self._worker_loop, name="bridge-http-{}".format(index), daemon=True)
+            worker.start()
+            self._workers.append(worker)
+
+    def _worker_loop(self) -> None:
+        while True:
+            item = self._jobs.get()
+            if item is None:
+                return
+            request, client_address = item
+            try:
+                self.finish_request(request, client_address)
+            except Exception:
+                self.handle_error(request, client_address)
+            finally:
+                self.shutdown_request(request)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        # 覆写标准实现：不再「每连接起一个线程」，改为投递到固定线程池。
+        self._ensure_pool()
+        self._jobs.put((request, client_address))
+
+    def server_close(self) -> None:
+        super().server_close()
+        for _ in self._workers:
+            self._jobs.put(None)
+        self._workers = []
 
 
 # ---------------------------------------------------------------------------
