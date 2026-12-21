@@ -798,6 +798,14 @@ function switchSourceLangFilter(lang) {
   const wasActive = state.playing || state.loadingAudio;
   const hadTranslation = Boolean(state.translation);
 
+  // 切换前后段落集合会变：先记下当前段落在旧列表里的位置与文字，
+  // 新列表能按文字对上就回到同一段，对不上就按进度比例估算（别直接回到第 1 段）。
+  const previousBlocks = getSourceBlocks();
+  const previousChunk = state.chunks[state.currentIndex];
+  const previousBlock = previousChunk ? previousChunk.blockIndex : 0;
+  const previousText = previousBlocks[previousBlock] ? previousBlocks[previousBlock].text : '';
+  const previousCount = previousBlocks.length;
+
   abortTranslation({ silent: true });
   stopBackgroundPrefetch({ silent: true });
   stopPlaybackEngine();
@@ -811,6 +819,15 @@ function switchSourceLangFilter(lang) {
   updateRateUI();
   populateVoiceSelect(refs.voiceSelect, state.voices, state.voice);
   rebuildChunks({ reset: true });
+
+  const nextBlocks = getSourceBlocks();
+  let targetBlock = previousText ? nextBlocks.findIndex((block) => block.text === previousText) : -1;
+  if (targetBlock < 0 && previousCount > 0 && nextBlocks.length > 0) {
+    targetBlock = Math.min(nextBlocks.length - 1, Math.round((previousBlock / previousCount) * nextBlocks.length));
+  }
+  if (targetBlock < 0) targetBlock = 0;
+  state.currentIndex = state.chunks.length ? readingIndex(state.chunks, targetBlock) : -1;
+
   renderReader();
   updateMaterialHeader();
   updateTranslationUI();
@@ -820,7 +837,7 @@ function switchSourceLangFilter(lang) {
   updatePlayerUI();
   if (hadTranslation) toast(`已切换到${getSourceLangLabel(lang)}，原译文已清空`, 'info');
   scheduleAutoPrefetch();
-  if (wasActive && state.chunks.length) playIndex(0, { autoPlay: true });
+  if (wasActive && state.chunks.length) playIndex(state.currentIndex, { autoPlay: true });
 }
 
 function updatePlayerUI() {
@@ -1931,6 +1948,9 @@ async function switchReadSide(side, { autoPlay = false, silent = false, startBlo
   }
   if (state.readSide === side) return;
 
+  // 没显式指定起点时保持当前段落：切原文 / 译文不该把进度打回第 1 段。
+  const previousChunk = state.chunks[state.currentIndex];
+  const previousBlock = previousChunk ? previousChunk.blockIndex : 0;
   const wasActive = autoPlay || state.playing || state.loadingAudio;
   state.readSide = side;
   if (state.translation && state.translation.view !== 'bilingual') {
@@ -1953,6 +1973,11 @@ async function switchReadSide(side, { autoPlay = false, silent = false, startBlo
   updateRateUI();
 
   rebuildChunks({ reset: true });
+  // 显式起点（点了某句）就精确落到那一句；否则回到切换前的段落（同一段在新语言下，
+  // 从该段第一句开始），而不是永远跳回第 1 段。
+  const keepBlock = startBlockIndex == null ? previousBlock : startBlockIndex;
+  const keepSentence = startBlockIndex == null ? 0 : startSentenceIndex;
+  state.currentIndex = state.chunks.length ? readingIndex(state.chunks, keepBlock, keepSentence) : -1;
   renderReader();
   updateTranslationUI();
   updatePlayerUI();
@@ -1960,10 +1985,8 @@ async function switchReadSide(side, { autoPlay = false, silent = false, startBlo
   scheduleAutoPrefetch();
 
   if (wasActive && state.chunks.length) {
-    const startIndex = startBlockIndex == null ? 0
-      : readingIndex(state.chunks, startBlockIndex, startSentenceIndex);
     setStatus(side === 'translation' ? '正在朗读译文' : '正在朗读原文');
-    await playIndex(startIndex, { autoPlay: true });
+    await playIndex(state.currentIndex, { autoPlay: true });
   } else {
     setStatus(side === 'translation' ? '已切换到译文，点击播放开始听' : '已切换到原文，点击播放开始听');
     updatePlayerUI();
@@ -2213,6 +2236,8 @@ async function startTranslation({ force = false } = {}) {
     };
 
     if (snapshot.autoReadTranslation) {
+      // 自动切到译文朗读时，也从当前段落开始，而不是回到第 1 段。
+      const previousBlock = state.chunks[state.currentIndex] ? state.chunks[state.currentIndex].blockIndex : 0;
       state.readSide = 'translation';
       if (state.settings.autoVoice) {
         state.voice = voiceForSpeechLang(currentSpeechLang());
@@ -2228,6 +2253,7 @@ async function startTranslation({ force = false } = {}) {
       state.loadingAudio = false;
       state.finished = false;
       rebuildChunks({ reset: true });
+      state.currentIndex = state.chunks.length ? readingIndex(state.chunks, previousBlock) : -1;
       renderReader();
       updateTranslationUI();
       updatePlayerUI();
@@ -2236,7 +2262,7 @@ async function startTranslation({ force = false } = {}) {
       toast(`翻译完成 · ${result.engineLabel}`, 'success');
       if (wasPlayingBeforeTranslate && state.chunks.length) {
         setStatus('翻译完成，正在朗读译文');
-        await playIndex(0, { autoPlay: true });
+        await playIndex(state.currentIndex, { autoPlay: true });
       } else {
         setStatus('翻译完成，点击播放开始听译文');
         updatePlayerUI();

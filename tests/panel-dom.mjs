@@ -81,6 +81,24 @@ async function run() {
   await check(() => plays === 1);
   assert.equal($('.is-reading-sentence').textContent, translated.textContent);
   console.log('✓ 暂停拖动、双语翻译、切换到译文第二句起播');
+
+  // 切回原文：应保持在当前段落（不是把进度打回第 1 段）
+  const beforeSwitch = $('#player-chunk-info').textContent;
+  $('.side-btn[data-read-side="source"]').click();
+  await check(() => $('.is-reading-sentence'));
+  assert.match($('#player-chunk-info').textContent, /第 2 \/ 17 句/, `切回原文应保持同一段落（切换前 ${beforeSwitch}）`);
+  assert.equal($('.is-reading-sentence').dataset.sentenceIndex, '0');
+  console.log('✓ 切换原文/译文保持当前段落位置');
+
+  // 在译文句子处切回原文后，再点原文句子并切译文：仍从同段开始
+  $('[data-block-index="3"] [data-sentence-index="0"]').click();
+  await wait(200);
+  assert.match($('#player-chunk-info').textContent, /第 5 \/ 17 句/);
+  $('.side-btn[data-read-side="translation"]').click();
+  await check(() => $('.is-reading-sentence') && $('.side-btn[data-read-side="translation"]').classList.contains('is-active'));
+  const afterSwitch = $('#player-chunk-info').textContent;
+  assert.doesNotMatch(afterSwitch, /第 1 \//, '切到译文不应回到第 1 段');
+  console.log('✓ 点击原文句子后切换译文仍保持段落');
 }
 
 run().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
