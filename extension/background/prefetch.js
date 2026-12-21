@@ -19,14 +19,27 @@ const BATCH_SIZE = 2;
 const REQUEST_TIMEOUT_MS = 28000;
 const ITEM_MAX_ATTEMPTS = 3;
 const ITEM_RETRY_DELAYS_MS = [700, 1800];
-const WAITING_DELAYS_MS = [3000, 8000, 18000, 35000, 55000];
+// 退避节奏分两段：
+//   快档（前 5 轮）——网络刚抖了一下，尽快重试往往就能恢复；
+//   慢档（之后）——  语音桥长时间没启动 / 微软服务持续异常时，按分钟级节奏慢慢试，
+//                   不再因为「重试次数用完」把任务判死（那正是「预存中断无法恢复」的根因）。
+const WAITING_FAST_DELAYS_MS = [3000, 8000, 18000, 35000, 55000];
+const WAITING_SLOW_DELAYS_MS = [120000, 300000, 600000];
 /** 服务可用时，同一片段连续失败这么多批就判定为「毒丸片段」并跳过。 */
 const ITEM_POISON_ROUNDS = 3;
+/**
+ * 连续失败这么多批才「永久」跳过。
+ * 中间的失败只做「暂时挂起」：等服务恢复后重新排队再试 ——
+ * 网络抖动导致被误判为毒丸的片段，不该被永久丢弃。
+ */
+const ITEM_PERMANENT_SKIP_ROUNDS = 12;
 const MAX_SKIP_NOTES = 5;
 /** 最近这么久内成功过，就认为服务本身可用（用于「最后一段单独失败」时不做系统性退避）。 */
 const SERVICE_HEALTHY_WINDOW_MS = 120000;
 const KEEPALIVE_ALARM = 'vb-prefetch-keepalive';
 const RETRY_ALARM = 'vb-prefetch-retry';
+/** 语音桥探活超时（毫秒）。探活只是确认桥在不在，不需要等合成那么久。 */
+const PROBE_TIMEOUT_MS = 2500;
 
 let activeJob = null;
 let jobLoaded = false;
@@ -34,6 +47,8 @@ let activeToken = null;
 let waitingTimer = null;
 let waitingKeepAlive = null;
 let waitingJobId = '';
+/** 当前等待定时器的目标时间点：用于判断是否需要重新调度。 */
+let waitingTargetAt = 0;
 
 /** 明确不可重试的错误：参数错误、鉴权失败、目标不存在、请求体过大。 */
 export function isPermanentPrefetchError(error) {
@@ -68,6 +83,32 @@ export function isSystemicPrefetchError(error) {
 export function prefetchBackoffMs(attempt) {
   const index = Math.max(0, Math.min(ITEM_RETRY_DELAYS_MS.length - 1, (Number(attempt) || 1) - 1));
   return ITEM_RETRY_DELAYS_MS[index];
+}
+
+/**
+ * 整批退避的等待时长（毫秒），第几轮就等多久。
+ *
+ * 关键点：**永远返回一个有限的等待值，不存在「轮次用完」这回事**。
+ * 旧实现只有 5 档退避，第 6 次失败就把任务判成 error 终态 ——
+ * 而 error 状态的 job 在 resumePrefetch / handlePrefetchAlarm 里都不会被捡起来，
+ * 于是「语音桥稍后启动了，预存却再也不会恢复」。
+ *
+ * 现在：前 5 轮走快档，之后转入分钟级慢档并循环使用，
+ * 让任务在语音桥恢复后总能自己爬起来。
+ */
+export function prefetchWaitingDelayMs(round) {
+  const index = Math.max(1, Number(round) || 1);
+  if (index <= WAITING_FAST_DELAYS_MS.length) {
+    return WAITING_FAST_DELAYS_MS[index - 1];
+  }
+  const slowIndex = index - WAITING_FAST_DELAYS_MS.length - 1;
+  const slow = WAITING_SLOW_DELAYS_MS[Math.min(slowIndex, WAITING_SLOW_DELAYS_MS.length - 1)];
+  return slow;
+}
+
+/** 退避的总轮数上限（仅用于 UI 展示「已重试 N 次」），不代表到顶就放弃。 */
+export function prefetchWaitingMaxRounds() {
+  return WAITING_FAST_DELAYS_MS.length + WAITING_SLOW_DELAYS_MS.length;
 }
 
 function delay(ms) {
@@ -132,13 +173,16 @@ function publicState(job) {
   };
 }
 
-/** 已完成 / 已跳过片段的 Set 缓存：避免长文里 completed.includes 的 O(n²) 扫描。 */
+/** 已完成 / 已跳过 / 暂时挂起片段的 Set 缓存：避免长文里 includes 的 O(n²) 扫描。 */
 const completedSets = new WeakMap();
 const skippedSets = new WeakMap();
+const deferredSets = new WeakMap();
 
 function setFor(cache, job, list) {
   let set = cache.get(job);
-  if (!set || set.size !== list.length) {
+  // 长度相同不代表内容相同：复活片段时会被删元素，长度不变但集合已变。
+  // 所以额外比对长度 + 元素是否都还在集合里。
+  if (!set || set.size !== list.length || list.some((key) => !set.has(key))) {
     set = new Set(list);
     cache.set(job, set);
   }
@@ -151,6 +195,10 @@ function completedSet(job) {
 
 function skippedSet(job) {
   return setFor(skippedSets, job, job.skipped);
+}
+
+function deferredSet(job) {
+  return setFor(deferredSets, job, job.deferred);
 }
 
 function normalizeStoredJob(raw, storedItems = null) {
@@ -183,6 +231,10 @@ function normalizeStoredJob(raw, storedItems = null) {
     items,
     completed: Array.isArray(raw.completed) ? raw.completed.filter((key) => typeof key === 'string') : [],
     skipped: Array.isArray(raw.skipped) ? raw.skipped.filter((key) => typeof key === 'string') : [],
+    // 暂时挂起的片段（疑似毒丸但服务曾不健康）：服务恢复后会重新排队。
+    deferred: Array.isArray(raw.deferred) ? raw.deferred.filter((key) => typeof key === 'string') : [],
+    // 已经享受过「第二机会」的片段：复活后再失败就永久跳过，避免真毒丸无限重试。
+    revived: Array.isArray(raw.revived) ? raw.revived.filter((key) => typeof key === 'string') : [],
     skipNotes: Array.isArray(raw.skipNotes) ? raw.skipNotes.filter((note) => typeof note === 'string').slice(0, MAX_SKIP_NOTES) : [],
     failCounts,
     lastSuccessAt: Number(raw.lastSuccessAt) || 0,
@@ -332,19 +384,41 @@ async function synthesizeItem(job, item, isActive) {
   return { ok: false, error: lastError };
 }
 
+/**
+ * 是否还有片段需要合成。
+ *
+ * 暂时挂起（deferred）的片段也算「还有活」：它们只是等服务恢复，
+ * 不该让任务被判定为已经结束。真正结束的条件是「全部完成或全部永久跳过」。
+ */
 function hasPending(job) {
   if (!job) return false;
   const done = completedSet(job);
   const skipped = skippedSet(job);
-  return job.items.some((item) => !done.has(item.key) && !skipped.has(item.key));
+  const deferred = deferredSet(job);
+  return job.items.some((item) => {
+    if (done.has(item.key)) return false;
+    if (deferred.has(item.key)) return true;
+    return !skipped.has(item.key);
+  });
 }
 
-/** 把某个片段标记为「跳过」：不再参与后续批次，也不影响其它片段继续合成。 */
-function skipItem(job, item, error) {
+/**
+ * 把某个片段标记为「跳过」。
+ *
+ * 两种跳过要分清：
+ * - 永久跳过（permanent=true，参数 / 鉴权类错误）：重试也没用，直接放弃；
+ * - 暂时跳过（permanent=false，疑似毒丸）：先挂起，等服务恢复后重新排队再试。
+ *   旧实现把两者混在一起，导致网络抖动时被误判的片段永远不再合成。
+ */
+function skipItem(job, item, error, permanent = false) {
   const skipped = skippedSet(job);
   if (skipped.has(item.key)) return;
   job.skipped.push(item.key);
   skipped.add(item.key);
+  if (!permanent) {
+    job.deferred.push(item.key);
+    deferredSet(job).add(item.key);
+  }
   job.urgent = job.urgent.filter((key) => key !== item.key);
   if (job.skipNotes.length < MAX_SKIP_NOTES) {
     const preview = String(item.text || '').replace(/\s+/g, ' ').trim().slice(0, 24);
@@ -353,10 +427,51 @@ function skipItem(job, item, error) {
 }
 
 /**
+ * 服务恢复后，把「暂时挂起」的片段放回待办队列重新尝试。
+ *
+ * 这些片段之前是因为服务不健康被判定为疑似毒丸才挂起的，
+ * 服务既然已经恢复（这一批有成功），就说明它们很可能只是被连累了。
+ *
+ * 每个片段只给这一次「第二机会」：复活后再次失败就判定为真正的毒丸，永久跳过。
+ * 这样既能救回被误判的片段，又不会让真毒丸无限重试拖住整篇。
+ */
+function reviveDeferredItems(job) {
+  if (!job.deferred.length) return 0;
+  const skipped = skippedSet(job);
+  const deferred = deferredSet(job);
+  const revived = [];
+  job.deferred = job.deferred.filter((key) => {
+    if (!skipped.has(key)) return false; // 已被永久跳过，不再复活
+    revived.push(key);
+    return false;
+  });
+  if (!revived.length) return 0;
+  revived.forEach((key) => {
+    skipped.delete(key);
+    deferred.delete(key);
+    // 失败计数一并清零：重新给它机会时不该带着旧账本。
+    if (job.failCounts[key]) delete job.failCounts[key];
+  });
+  job.skipped = job.skipped.filter((key) => !revived.includes(key));
+  job.revived = (job.revived || []).concat(revived);
+  return revived.length;
+}
+
+/**
  * 纯函数：根据一批合成结果决定后续动作（不依赖 chrome.*，便于单元测试）。
  * - 服务整体不可用（语音桥离线 / 网络 / 限流，或长时间没有任何片段成功）→ 返回 systemic，由调用方进入等待退避；
  * - 服务可用但个别片段失败 → 累计失败次数，达到 ITEM_POISON_ROUNDS 或遇到不可重试错误时跳过该片段，
  *   其余片段继续合成，不再因为一个「毒丸片段」中断整篇预朗诵。
+ *
+ * 关键点一：**系统性故障优先**。
+ * 旧实现里，只要「服务健康窗口内有过成功」且存在片段级失败，就一律走片段处理，
+ * 于是「一批里同时有网络错误和片段错误」时网络错误会被丢弃，
+ * 整篇内容被当成毒丸逐段跳过 —— 用户看到的正是「预存中断，且永远不会恢复」。
+ * 现在只要本批出现过系统性错误，且本批没有任何成功，就按系统性故障退避。
+ *
+ * 关键点二：**区分永久跳过与暂时跳过**。
+ * `skip` 里带 `permanent` 标记：参数错误这类重试也没用的才永久跳过；
+ * 其余（服务不健康时误判的毒丸）只是暂时跳过，服务恢复后应当重新尝试。
  */
 export function planBatchOutcome({
   failures = [],
@@ -371,17 +486,27 @@ export function planBatchOutcome({
   const itemLevel = failures.filter(({ error }) => !isSystemicPrefetchError(error));
   const systemic = failures.find(({ error }) => isSystemicPrefetchError(error)) || null;
 
+  // 本批一个都没成功 + 存在系统性错误 → 一定是服务出了问题，整批退避重试。
+  // 这一条优先于片段处理，避免把网络故障误判成「这段内容有问题」而永久丢弃。
+  if (systemic && successCount === 0) {
+    return { systemic: systemic.error, skip: [], counts };
+  }
+
   if (itemLevel.length && serviceHealthy) {
     const skip = [];
     itemLevel.forEach(({ item, error }) => {
       if (!item || typeof item.key !== 'string') return;
       if (isPermanentPrefetchError(error)) {
-        skip.push({ item, error });
+        // 参数 / 鉴权类错误：重试多少次都没用，永久跳过。
+        skip.push({ item, error, permanent: true });
         return;
       }
       const count = (counts[item.key] || 0) + 1;
       counts[item.key] = count;
-      if (count >= ITEM_POISON_ROUNDS) skip.push({ item, error });
+      if (count >= ITEM_POISON_ROUNDS) {
+        // 暂时跳过：服务恢复后应当回来重试，而不是永久丢弃。
+        skip.push({ item, error, permanent: false });
+      }
     });
     return { systemic: null, skip, counts };
   }
@@ -393,9 +518,13 @@ export function planBatchOutcome({
 function pickBatch(job) {
   const done = completedSet(job);
   const skipped = skippedSet(job);
+  const deferred = deferredSet(job);
+  // 暂时挂起的片段要重新参与批次（服务恢复后给它们第二机会）；
+  // 永久跳过的片段才真正退出队列。
+  const isAvailable = (key) => !done.has(key) && (!skipped.has(key) || deferred.has(key));
   const pendingByKey = new Map();
   job.items.forEach((item) => {
-    if (!done.has(item.key) && !skipped.has(item.key)) pendingByKey.set(item.key, item);
+    if (isAvailable(item.key)) pendingByKey.set(item.key, item);
   });
   if (!pendingByKey.size) return [];
 
@@ -407,7 +536,7 @@ function pickBatch(job) {
   }
   for (let i = job.cursor; i < job.items.length && batch.length < BATCH_SIZE; i += 1) {
     const item = job.items[i];
-    if (!item || done.has(item.key) || skipped.has(item.key)) continue;
+    if (!item || !isAvailable(item.key)) continue;
     if (!batch.includes(item)) batch.push(item);
   }
   return batch;
@@ -419,15 +548,29 @@ function clearWaitingTimer() {
   if (waitingKeepAlive) clearInterval(waitingKeepAlive);
   waitingKeepAlive = null;
   waitingJobId = '';
+  waitingTargetAt = 0;
   safeAlarmClear(RETRY_ALARM);
 }
 
+/**
+ * 安排「到点自动恢复」。
+ *
+ * 关键点：**已经有定时器在跑时不要重复调度**。
+ * 侧边栏打开后会周期性发 VB_PREFETCH_GET，每次都会走到这里；
+ * 若每次都先 clear 再重建，setTimeout 会被不断重置、永远等不到触发的那一刻，
+ * 于是「语音桥恢复后任务自己爬起来」这件事就永远不会发生。
+ * 只有目标时间点确实变了，才重新安排。
+ */
 function scheduleWaitingResume(job) {
-  clearWaitingTimer();
   if (!job) return;
-  const targetAt = Number(job.retryAt) || (Date.now() + WAITING_DELAYS_MS[0]);
+  const targetAt = Number(job.retryAt) || (Date.now() + WAITING_FAST_DELAYS_MS[0]);
+  // 已有定时器且目标时间未变 → 保持现状，避免被反复重置。
+  if (waitingTimer && waitingJobId === job.id && waitingTargetAt === targetAt) return;
+
+  clearWaitingTimer();
   const wait = Math.max(1500, targetAt - Date.now());
   waitingJobId = job.id;
+  waitingTargetAt = targetAt;
   safeAlarmCreate(RETRY_ALARM, { when: Math.max(Date.now() + 15000, targetAt) });
   // 短暂等待时保持 SW 存活，保证 timeout 准时触发；长时间等待由 alarms 兜底唤醒。
   waitingKeepAlive = setInterval(() => {
@@ -439,8 +582,36 @@ function scheduleWaitingResume(job) {
   }, 20000);
   waitingTimer = setTimeout(() => {
     waitingTimer = null;
+    waitingTargetAt = 0;
     resumeWaitingJob(job.id).catch(() => {});
   }, wait);
+}
+
+/**
+ * 探活语音桥：确认桥进程还在，只是比合成轻得多。
+ *
+ * 用途：退避等待结束时先问一句「桥回来了吗」。
+ * - 桥在线 → 立刻恢复合成，不必再空等一个完整退避周期；
+ * - 桥不在线 → 说明故障原因明确（用户还没启动桥），错误提示更准确。
+ */
+async function probeBridge(job) {
+  if (!job || !job.bridgeUrl) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${job.bridgeUrl}/health`, {
+      method: 'GET',
+      signal: controller.signal,
+      cache: 'no-store'
+    });
+    if (!response.ok) return false;
+    const data = await response.json().catch(() => null);
+    return !!(data && data.ok);
+  } catch (error) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function resumeWaitingJob(jobId) {
@@ -451,6 +622,25 @@ async function resumeWaitingJob(jobId) {
     return;
   }
   clearWaitingTimer();
+
+  // 先探活：桥已经回来了就立刻重试，把「等满一个退避周期」的空等省掉。
+  const alive = await probeBridge(job);
+  if (!alive) {
+    // 桥还没起来：保持等待状态，按退避节奏继续探。
+    // 轮次照常推进 —— 桥长时间没启动时，探活频率应逐步降低而不是一直 3 秒一次。
+    const round = (Number(job.retryRound) || 0) + 1;
+    const delayMs = prefetchWaitingDelayMs(round);
+    job.status = 'waiting';
+    job.error = '无法连接本地语音服务，请先确认语音桥仍在运行';
+    job.retryRound = round;
+    job.retryAt = Date.now() + delayMs;
+    job.updatedAt = Date.now();
+    await saveJob(job);
+    broadcast(job);
+    scheduleWaitingResume(job);
+    return;
+  }
+
   job.status = 'running';
   job.error = '';
   job.retryAt = 0;
@@ -479,6 +669,11 @@ async function runLoop(job, token) {
         await saveJob(job);
         broadcast(job);
         pruneAudioCache().catch(() => {});
+        if (job.status === 'waiting') {
+          // 还有片段挂起等重试：安排唤醒，让服务恢复后自动继续。
+          scheduleWaitingResume(job);
+          return;
+        }
         clearKeepAliveAlarm();
         return;
       }
@@ -517,27 +712,37 @@ async function runLoop(job, token) {
         failCounts: job.failCounts
       });
       job.failCounts = plan.counts;
-      plan.skip.forEach(({ item, error }) => skipItem(job, item, error));
+      plan.skip.forEach(({ item, error, permanent }) => {
+        // 三种情况才永久跳过：
+        // 1) 错误本身就是不可重试的（参数 / 鉴权类）；
+        // 2) 失败次数远超阈值（反复失败，内容本身有问题）；
+        // 3) 已经享受过「第二机会」仍然失败（真正毒丸）。
+        // 其余情况只是暂时挂起，等服务恢复后重新排队再试。
+        const rounds = job.failCounts[item.key] || 0;
+        const hadSecondChance = Array.isArray(job.revived) && job.revived.includes(item.key);
+        const isPermanent = permanent || rounds >= ITEM_PERMANENT_SKIP_ROUNDS || hadSecondChance;
+        skipItem(job, item, error, isPermanent);
+      });
 
       if (plan.systemic) {
         // 语音桥离线 / 网络异常 / 服务限流：沿用等待 + 退避自动恢复。
         const failure = plan.systemic;
         job.error = explainPrefetchError(failure);
         if (isRetryablePrefetchError(failure)) {
+          // 退避永不到顶：快档之后转入分钟级慢档循环，任务始终保留恢复的可能。
+          // 旧实现在这里判死（第 5 轮后置 error），正是「预存中断无法恢复」的根因。
           const round = (Number(job.retryRound) || 0) + 1;
-          if (round <= WAITING_DELAYS_MS.length) {
-            const delayMs = WAITING_DELAYS_MS[round - 1];
-            job.status = 'waiting';
-            job.retryRound = round;
-            job.retryAt = Date.now() + delayMs;
-            job.updatedAt = Date.now();
-            await saveJob(job);
-            broadcast(job);
-            scheduleWaitingResume(job);
-            return;
-          }
-          job.error = `连续自动重试 ${WAITING_DELAYS_MS.length} 次仍未成功：${job.error}`;
+          const delayMs = prefetchWaitingDelayMs(round);
+          job.status = 'waiting';
+          job.retryRound = round;
+          job.retryAt = Date.now() + delayMs;
+          job.updatedAt = Date.now();
+          await saveJob(job);
+          broadcast(job);
+          scheduleWaitingResume(job);
+          return;
         }
+        // 不可重试的错误（参数 / 鉴权类）才真的放弃。
         job.status = 'error';
         job.retryAt = 0;
         job.retryRound = 0;
@@ -548,9 +753,19 @@ async function runLoop(job, token) {
         return;
       }
 
+      // 本批有成功 → 服务是健康的。
+      // 之前因服务不健康而被误判成毒丸、暂时挂起的片段，重新放回队列再试一次。
+      const revived = reviveDeferredItems(job);
+      if (revived) {
+        job.cursor = 0;
+      }
+
       // 任意一批完全成功：重置自动恢复计数，继续保持 running。
       job.status = 'running';
-      job.error = job.skipped.length ? `已跳过 ${job.skipped.length} 段无法合成的内容，其余已缓存` : '';
+      const skippedCount = job.skipped.length;
+      job.error = skippedCount
+        ? `已跳过 ${skippedCount} 段无法合成的内容，其余已缓存`
+        : '';
       job.retryAt = 0;
       job.retryRound = 0;
       job.updatedAt = Date.now();
@@ -606,16 +821,20 @@ export async function handlePrefetchStart(payload) {
     const nextBridge = String(raw.bridgeUrl || '').trim().replace(/\/+$/, '');
     if (nextBridge && nextBridge !== existing.bridgeUrl) existing.bridgeUrl = nextBridge;
     if (existing.status === 'waiting') {
-      // 同一内容的再次触发（例如用户点「立即重试」或新一次自动调度）：立即开始下一轮，不等待计时。
-      clearWaitingTimer();
-      existing.status = 'running';
-      existing.error = '';
-      existing.retryAt = 0;
-      existing.retryRound = 0;
-      existing.updatedAt = Date.now();
-      await saveJob(existing);
-      broadcast(existing);
-      kick(existing);
+      // 同一内容的再次触发：手动点「立即重试」立刻开始下一轮；
+      // 自动调度则保留正在进行的退避节奏，避免反复把 retryRound 归零、
+      // 让任务永远停在 3 秒快档上高频重试。
+      if (raw.source === 'manual') {
+        clearWaitingTimer();
+        existing.status = 'running';
+        existing.error = '';
+        existing.retryAt = 0;
+        existing.retryRound = 0;
+        existing.updatedAt = Date.now();
+        await saveJob(existing);
+        broadcast(existing);
+        kick(existing);
+      }
     }
     return { ok: true, state: publicState(existing) };
   }
@@ -673,6 +892,8 @@ export async function handlePrefetchStart(payload) {
     itemsDirty: true,
     completed,
     skipped: [],
+    deferred: [],
+    revived: [],
     skipNotes: [],
     failCounts: {},
     lastSuccessAt: 0,
@@ -744,14 +965,32 @@ export async function handlePrefetchGet() {
   return { ok: true, state: publicState(job) };
 }
 
-/** 没有待合成片段时收尾：全部跳过且一条都没成功 → 记为错误，否则记为完成。 */
+/**
+ * 没有待合成片段时收尾。
+ *
+ * 区分两种「跳过」：
+ * - 暂时挂起（deferred）：还在等服务恢复，不算结束，任务继续保持活跃；
+ * - 永久跳过：真的合成不出来。
+ * 只有全部片段都是永久跳过且一条都没成功，才记为错误。
+ */
 function settleFinishedJob(job) {
-  if (job.done === 0 && job.skipped.length) {
+  const deferred = deferredSet(job);
+  const permanentSkipped = job.skipped.filter((key) => !deferred.has(key));
+  if (deferred.size > 0) {
+    // 还有片段等着重试：交回等待状态，服务恢复后自动继续。
+    job.status = 'waiting';
+    job.error = `有 ${deferred.size} 段等待语音服务恢复后重试`;
+    job.retryRound = Math.max(1, Number(job.retryRound) || 1);
+    job.retryAt = Date.now() + prefetchWaitingDelayMs(job.retryRound);
+    job.updatedAt = Date.now();
+    return;
+  }
+  if (job.done === 0 && permanentSkipped.length) {
     job.status = 'error';
     job.error = `所有片段都无法合成：${job.skipNotes[0] || '语音服务返回异常'}`;
   } else {
     job.status = 'done';
-    job.error = job.skipped.length ? `已跳过 ${job.skipped.length} 段无法合成的内容，其余已缓存` : '';
+    job.error = permanentSkipped.length ? `已跳过 ${permanentSkipped.length} 段无法合成的内容，其余已缓存` : '';
   }
   job.retryAt = 0;
   job.retryRound = 0;
@@ -767,6 +1006,10 @@ export async function resumePrefetch() {
       settleFinishedJob(job);
       await saveJob(job);
       broadcast(job);
+      if (job.status === 'waiting') {
+        scheduleWaitingResume(job);
+        return;
+      }
       clearKeepAliveAlarm();
       return;
     }
@@ -778,6 +1021,10 @@ export async function resumePrefetch() {
       settleFinishedJob(job);
       await saveJob(job);
       broadcast(job);
+      if (job.status === 'waiting') {
+        scheduleWaitingResume(job);
+        return;
+      }
       clearWaitingTimer();
       return;
     }
@@ -786,6 +1033,18 @@ export async function resumePrefetch() {
     } else {
       scheduleWaitingResume(job);
     }
+    return;
+  }
+  if (job.status === 'error' && hasPending(job)) {
+    // 被判 error 但还有片段没合成：多半是当时的故障是暂时的。
+    // 重新排进等待队列，Service Worker 重新启动时任务不会「一错到底」。
+    job.status = 'waiting';
+    job.retryRound = Math.max(1, Number(job.retryRound) || 1);
+    job.retryAt = Date.now() + prefetchWaitingDelayMs(job.retryRound);
+    job.updatedAt = Date.now();
+    await saveJob(job);
+    broadcast(job);
+    scheduleWaitingResume(job);
   }
 }
 
@@ -805,6 +1064,18 @@ export async function handlePrefetchAlarm(alarmName = '') {
   }
   if (job.status === 'running') {
     if (!activeToken) kick(job);
+    return;
+  }
+  if (job.status === 'error' && hasPending(job)) {
+    // 任务被判为 error 后仍有片段没合成：说明失败原因可能是暂时的
+    // （比如语音桥当时没启动）。重新排进等待队列，让它有机会自己恢复。
+    job.status = 'waiting';
+    job.retryRound = Math.max(1, Number(job.retryRound) || 1);
+    job.retryAt = Date.now() + prefetchWaitingDelayMs(job.retryRound);
+    job.updatedAt = Date.now();
+    await saveJob(job);
+    broadcast(job);
+    scheduleWaitingResume(job);
     return;
   }
   clearKeepAliveAlarm();

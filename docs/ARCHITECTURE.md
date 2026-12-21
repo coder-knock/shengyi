@@ -124,7 +124,7 @@
 |  | `vb_voice_catalog` | `{ fetchedAt, voices }` 在线音色缓存 | Sidepanel / SW |
 |  | `vb_english_history` | `{ version, words: { key: { text, kind, meaning, level, status, firstSeenAt, lastSeenAt, seenCount, cardCount, lastSource } }, updatedAt }` 最多 600 条 | Sidepanel / 英语词卡 |
 | `chrome.storage.session` | `vbPendingAction` | 一次性动作（右键 / 图标） | SW / Sidepanel |
-|  | `vbPrefetchJob` | 预朗诵任务进度（completed、skipped、skipNotes、failCounts、urgent、cursor、retryRound、retryAt、lastSuccessAt…），**不含片段文本** | SW |
+|  | `vbPrefetchJob` | 预朗诵任务进度（completed、skipped、deferred、revived、skipNotes、failCounts、urgent、cursor、retryRound、retryAt、lastSuccessAt…），**不含片段文本** | SW |
 |  | `vbPrefetchItems` | 预朗诵片段列表 `{ id, items }`，仅在创建任务时写一次 | SW |
 |  | `vbPageSession` | 原文朗读会话（blocks、granularity、voice、rate、currentIndex…） | SW |
 | IndexedDB | `shengyi-audio-v1` / `audio` | `key → { blob, bytes, savedAt, text?, voice?, rateToken? }` | SW / Offscreen / Sidepanel |
@@ -141,15 +141,19 @@
 
 | 状态 | 含义 | 进入条件 | 退出 |
 | --- | --- | --- | --- |
-| `running` | 正在按批（2 并发）合成 | `VB_PREFETCH_START` 且存在未缓存文本；或 waiting 自动恢复 / 手动立即重试 | 全部完成或全部被跳过 → `done`；系统性失败 → `waiting`；等待轮次用尽 / 全部片段都无法合成 → `error`；停止 → `stopped` |
-| `waiting` | 临时中断，等待自动重试 | 整批都失败且属于系统性故障（语音桥离线、网络、超时、限流），或长时间没有任何片段成功 | 定时器 / alarm 到点 → `running`；用户「立即重试」→ `running`；「停止预朗诵」→ `stopped` |
-| `done` | 队列清空（全部已缓存，坏片段已被单独跳过） | 没有待合成片段 | 新任务替换 |
+| `running` | 正在按批（2 并发）合成 | `VB_PREFETCH_START` 且存在未缓存文本；或 waiting 自动恢复 / 手动立即重试 | 全部完成或全部永久跳过 → `done`；系统性失败 → `waiting`；全部片段都无法合成 → `error`；停止 → `stopped` |
+| `waiting` | 临时中断，等待自动重试 | 整批都失败且属于系统性故障（语音桥离线、网络、超时、限流），或长时间没有任何片段成功 | 定时器 / alarm 到点且语音桥在线 → `running`；桥仍离线则继续 `waiting`；用户「立即重试」→ `running`；「停止预朗诵」→ `stopped` |
+| `done` | 队列清空（全部已缓存，坏片段已被永久跳过） | 没有待合成片段 | 新任务替换 |
 | `stopped` | 用户停止或标签页清理 | `VB_PREFETCH_STOP`（按签名 / 任务 ID / 标签页） | 手动「继续预朗诵」/ 新任务 |
-| `error` | 不可恢复或等待轮次用尽 | 5 轮自动等待后仍失败；或所有片段都被判定无法合成（一条都没成功） | 手动重试 / 新任务 |
+| `error` | 不可恢复 | 所有片段都被判定无法合成（一条都没成功）；或返回不可重试的参数 / 鉴权错误 | 手动重试 / 新任务；**若仍有片段未完成，SW 启动或 alarm 唤醒时会自动重排回 `waiting`** |
 
 - **单段重试**：每段内部最多 3 次尝试，退避 `700ms → 1800ms`；成功即写入 IndexedDB 并标记 `completed`。
-- **等待恢复**：批失败后依次等待 `3s → 8s → 18s → 35s → 55s`（共 5 轮）自动重试；同一内容任意一批成功后 `retryRound` 归零；成功完成的片段不会丢失。
-- **毒丸片段隔离**（`planBatchOutcome()`，纯函数可单测）：先区分「系统性故障」（`BRIDGE_OFFLINE` / `TTS_TIMEOUT` / `TTS_NETWORK` / `TTS_BLOCKED` / 408 / 429 / 网络错误消息）与「片段级故障」（400 系列参数错误、`TTS_NO_AUDIO`、`TTS_FAILED`）。只要同批有成功片段，或最近 2 分钟内成功过，就认为服务可用：片段级故障只累计该片段的失败次数，连续 3 批仍失败（或返回不可重试错误）时把它加入 `skipped` 并记录原因，其余片段继续合成；系统性故障才进入 `waiting`。全部片段都被跳过且一条都没成功时收尾为 `error`。
+- **等待恢复（永不到顶）**：批失败后先走秒级快档 `3s → 8s → 18s → 35s → 55s`（5 轮），之后转入分钟级慢档 `2min → 5min → 10min` 并循环使用。旧实现只有 5 档，第 6 次失败即置 `error` 终态，而 `error` 任务在 `resumePrefetch()` / `handlePrefetchAlarm()` 里都不会被捡起 —— 这正是「预存中断无法恢复」的根因。现在 `waiting` 不会自然变成 `error`，任务始终保留自己恢复的可能。
+- **退避到点先探活**：`resumeWaitingJob()` 在恢复前先 `GET {bridgeUrl}/health`（2.5 秒超时）。桥在线 → 立即恢复合成，省掉一个完整退避周期的空等；桥仍离线 → 保持 `waiting`，继续按节奏探。
+- **等待定时器不被重置**：`scheduleWaitingResume()` 在目标时间点未变时**保持原定时器**。侧边栏会周期性发 `VB_PREFETCH_GET`，每次都会走到这里；旧实现每次都先 `clearWaitingTimer()` 再重建，而它会连带清掉 `RETRY_ALARM`，于是 `setTimeout` 被不断重置、永远等不到触发点（`chrome.alarms` 也被推到 15 秒后反复重建）—— 侧边栏开着时恢复彻底失效。现在用 `waitingTargetAt` 判断是否需要重新调度。
+- **毒丸片段隔离**（`planBatchOutcome()`，纯函数可单测）：先区分「系统性故障」（`BRIDGE_OFFLINE` / `TTS_TIMEOUT` / `TTS_NETWORK` / `TTS_BLOCKED` / 408 / 429 / 网络错误消息）与「片段级故障」（400 系列参数错误、`TTS_NO_AUDIO`、`TTS_FAILED`）。
+  - **系统性故障优先**：只要本批出现过系统性错误**且本批没有任何成功**，就整批退避 —— 旧实现在「同批混有片段级错误」时会走片段分支、丢弃网络错误，把内容误判成毒丸逐段丢弃。
+  - **跳过可复活**：区分永久跳过（参数 / 鉴权类错误，重试无用）与暂时挂起（疑似毒丸）。暂时挂起的片段记在 `deferred`，服务恢复后 `reviveDeferredItems()` 把它放回队列并清零失败计数；再次失败才永久跳过（`ITEM_PERMANENT_SKIP_ROUNDS = 12`），避免真毒丸无限重试拖住整篇。
 - **保活与唤醒**：运行期间每 20 秒调用扩展 API 保活，并创建 1 分钟周期的 `vb-prefetch-keepalive` alarm；等待期间使用 timeout（短等待）+ `vb-prefetch-retry` alarm（长等待）+ 保活 interval；Service Worker 重启时 `resumePrefetch()` 恢复 running / waiting 任务。
 - **服务端可用性**：语音桥 `synthesize()` 对网络抖动 / 偶发无音频自动重试一次（约 450ms 间隔），明显参数 / 音色错误不重试；服务端单次超时直连 22s / 走代理 10s，与浏览器 28s 超时配合，避免请求无限挂起。
 - **代理自愈**：核心认知是「代理端口能连 ≠ 能真正转发长连接」——有的代理 TCP 通、CONNECT 也通，却会在 TLS 握手或数据帧阶段卡死。因此：① 走代理失败且判定为网络错误时，立刻用直连重试一次（实测自愈 26s → 12s）；② 自动探测到的代理失效会被摘除（`_PROXY_DISABLED`），后台重新探测其他代理，探到就切回、探不到就保持直连，之后请求直接走直连（约 3s）；③ 显式 `--proxy` / `SHENGYI_TTS_PROXY` 标记为「用户选择」，不自动摘除，只在单次请求内回退直连。
@@ -186,7 +190,7 @@
 - 权限：`sidePanel`、`storage`、`scripting`、`tabs`、`contextMenus`、`offscreen`、`alarms`；`host_permissions: <all_urls>` 用于页面提取与本地语音桥 / 翻译 / Notion 请求。
 - 本地语音桥只监听 `127.0.0.1`，校验 `Host` 为回环地址且 `Origin` 为 `chrome-extension://`（或无 Origin 的本机工具），拒绝网页来源；限制请求体、文本长度与参数格式。
 - 所有来自网页 / AI / Notion 的文本通过 `textContent` 写入；链接只使用已知的 Notion 返回 URL 或当前页面 URL；扩展页 CSP 仅允许本地脚本。
-- 自动化验证：`node tests/run-tests.mjs`（44 项，含纯逻辑、英语分析 / 历史、词卡块、预朗诵重试策略）、`python3 tests/test_bridge.py`（13 项）；真实 Chrome for Testing 加载扩展验证原文朗读 / 选段 / 逐句 / 后台预朗诵 / 设置窗口 / 缓存管理（见 `README.md` 第 9 节）。
+- 自动化验证：`node tests/run-tests.mjs`（55 项，含纯逻辑、英语分析 / 历史、词卡块、预朗诵重试策略）、`python3 tests/test_bridge.py`（33 项）、`node scripts/verify-prefetch-recovery.mjs`（预朗诵重试与恢复的端到端验收：用可切换状态的假语音桥驱动真实后台状态机，验证「桥离线 → 持续退避不被判死」「桥恢复 → 自动继续合成」「坏片段挂起 → 恢复后复活重试」）；真实 Chrome for Testing 加载扩展验证原文朗读 / 选段 / 逐句 / 后台预朗诵 / 设置窗口 / 缓存管理（见 `README.md` 第 9 节）。
 
 ## 9. 修改架构图
 

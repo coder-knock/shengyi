@@ -24,7 +24,7 @@ import {
 } from '../extension/lib/english.js';
 import {
   isRetryablePrefetchError, isPermanentPrefetchError, isSystemicPrefetchError,
-  prefetchBackoffMs, planBatchOutcome
+  prefetchBackoffMs, prefetchWaitingDelayMs, prefetchWaitingMaxRounds, planBatchOutcome
 } from '../extension/background/prefetch.js';
 
 async function closeMockServer(server) {
@@ -952,6 +952,74 @@ await test('预朗诵毒丸隔离：语音桥离线等系统性故障仍然整�
   });
   assert.equal(recent.systemic, null);
   assert.equal(recent.counts.k1, 1);
+});
+
+await test('预朗诵退避节奏：快档之后转入慢档且永不到顶', () => {
+  // 前 5 轮是秒级快档
+  assert.equal(prefetchWaitingDelayMs(1), 3000);
+  assert.equal(prefetchWaitingDelayMs(2), 8000);
+  assert.equal(prefetchWaitingDelayMs(3), 18000);
+  assert.equal(prefetchWaitingDelayMs(4), 35000);
+  assert.equal(prefetchWaitingDelayMs(5), 55000);
+  // 之后转入分钟级慢档
+  assert.equal(prefetchWaitingDelayMs(6), 120000);
+  assert.equal(prefetchWaitingDelayMs(7), 300000);
+  assert.equal(prefetchWaitingDelayMs(8), 600000);
+  // 再往后循环使用最后一档 —— 关键：永远返回有限值，不存在「轮次用完就放弃」
+  assert.equal(prefetchWaitingDelayMs(9), 600000);
+  assert.equal(prefetchWaitingDelayMs(50), 600000);
+  assert.equal(prefetchWaitingDelayMs(1000), 600000);
+  // 非法输入兜底到第一档
+  assert.equal(prefetchWaitingDelayMs(0), 3000);
+  assert.equal(prefetchWaitingDelayMs(-3), 3000);
+  assert.equal(prefetchWaitingDelayMs(NaN), 3000);
+  assert.ok(prefetchWaitingMaxRounds() > 0);
+});
+
+await test('预朗诵整批失败时系统性故障优先，不会被当成毒丸丢弃', () => {
+  const item = { key: 'k1', text: '片段' };
+  // 一批里同时有网络错误和片段级错误，且本批一个都没成功：
+  // 旧实现在这里会走片段分支、丢弃网络错误，把内容当成毒丸永久跳过。
+  const mixed = planBatchOutcome({
+    failures: [
+      { item, error: { code: 'TTS_NETWORK', status: 502 } },
+      { item: { key: 'k2', text: '另一段' }, error: { code: 'TTS_NO_AUDIO', status: 502 } }
+    ],
+    successCount: 0,
+    lastSuccessAt: Date.now() - 2000
+  });
+  assert.equal(mixed.systemic.code, 'TTS_NETWORK', '网络故障应优先作为系统性原因');
+  assert.equal(mixed.skip.length, 0, '本批全失败时不应跳过任何片段');
+
+  // 本批有成功 → 服务确实健康，片段级错误照旧按毒丸处理
+  const healthy = planBatchOutcome({
+    failures: [{ item: { key: 'k2', text: '另一段' }, error: { code: 'TTS_NO_AUDIO', status: 502 } }],
+    successCount: 1
+  });
+  assert.equal(healthy.systemic, null);
+  assert.equal(healthy.counts.k2, 1);
+});
+
+await test('预朗诵跳过区分永久与暂时：参数错误永久跳过，毒丸暂时挂起', () => {
+  const bad = { key: 'k-bad', text: '坏片段' };
+  const itemError = { code: 'TTS_NO_AUDIO', status: 502 };
+
+  // 参数错误：重试无用，永久跳过
+  const permanent = planBatchOutcome({
+    failures: [{ item: bad, error: { status: 400, code: 'INVALID_PARAM' } }],
+    successCount: 1
+  });
+  assert.equal(permanent.skip.length, 1);
+  assert.equal(permanent.skip[0].permanent, true, '参数错误应标记为永久跳过');
+
+  // 毒丸：只是暂时挂起，服务恢复后要能回来重试
+  const third = planBatchOutcome({
+    failures: [{ item: bad, error: itemError }],
+    successCount: 1,
+    failCounts: { 'k-bad': 2 }
+  });
+  assert.equal(third.skip.length, 1);
+  assert.equal(third.skip[0].permanent, false, '毒丸应标记为暂时挂起，而不是永久丢弃');
 });
 
 console.log('\n[english.js]');

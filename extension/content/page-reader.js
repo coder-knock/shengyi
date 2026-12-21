@@ -707,12 +707,12 @@
         : '整篇语音已缓存到本机';
     } else if (job.status === 'waiting') {
       els.prefetch.hidden = false;
-      els.prefetch.textContent = `重试中 ${Number(job.retryRound) || 1}/5`;
-      els.prefetch.title = `预存暂时中断：${job.error || '网络波动'}；会自动重试，已缓存 ${Math.min(job.total, job.done || 0)}/${job.total}`;
+      els.prefetch.textContent = `重试中 ${Number(job.retryRound) || 1}`;
+      els.prefetch.title = `预存暂时中断：${job.error || '网络波动'}；会自动重试（语音桥恢复后立即继续），已缓存 ${Math.min(job.total, job.done || 0)}/${job.total}`;
     } else if (job.status === 'error') {
       els.prefetch.hidden = false;
       els.prefetch.textContent = '预存中断';
-      els.prefetch.title = job.error || '后台预朗诵中断';
+      els.prefetch.title = `${job.error || '后台预朗诵中断'}；重新加载页面或再次朗读可自动重试`;
     } else {
       els.prefetch.hidden = true;
     }

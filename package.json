@@ -8,6 +8,7 @@
     "test": "node tests/run-tests.mjs && node --test tests/brand.test.mjs",
     "test:bridge": "python3 tests/test_bridge.py",
     "test:all": "npm run test && npm run test:bridge",
+    "test:recovery": "node scripts/verify-prefetch-recovery.mjs",
     "bridge": "bash scripts/start-bridge.sh",
     "bridge:build": "bash scripts/build-bridge.sh",
     "bridge:verify": "python3 scripts/verify-bridge.py",

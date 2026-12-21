@@ -35,6 +35,19 @@ jobs:
       - name: 运行品牌测试
         run: node --test tests/brand.test.mjs
 
+  recovery:
+    name: 预朗诵重试与恢复验收
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 端到端验证退避 / 恢复 / 片段复活
+        run: node scripts/verify-prefetch-recovery.mjs
+
   bridge:
     name: 语音桥测试（Python ${{ matrix.python }})
     runs-on: ubuntu-latest

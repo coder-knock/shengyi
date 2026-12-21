@@ -1358,7 +1358,7 @@ function updatePreReadUI() {
     refs.preloadBtn.disabled = false;
     refs.preloadBtnLabel.textContent = '立即重试';
     refs.preloadIconUse.setAttribute('href', '#i-refresh');
-    refs.preloadHint.textContent = `预存暂时中断：${job.error || '网络波动'}；正在自动重试（第 ${Number(job.retryRound) || 1} 次），已缓存 ${covered} / ${total} ${word}。已合成的部分不会丢失。`;
+    refs.preloadHint.textContent = `预存暂时中断：${job.error || '网络波动'}；正在自动重试（第 ${Number(job.retryRound) || 1} 次），已缓存 ${covered} / ${total} ${word}。语音桥恢复后会自动继续，已合成的部分不会丢失。`;
     refs.preloadProgress.hidden = false;
     refs.preloadProgressBar.value = percent;
     refs.preloadProgressCount.textContent = `${covered} / ${total} ${word}`;
@@ -1396,8 +1396,8 @@ function updatePreReadUI() {
   if (job && job.status === 'error') {
     panel.className = 'preload-panel is-error';
     refs.preloadBtnLabel.textContent = covered > 0 ? '继续预朗诵' : '重试预朗诵';
-    refs.preloadIconUse.setAttribute('href', '#i-download');
-    refs.preloadHint.textContent = `后台预朗诵中断：${job.error || '语音服务暂时不可用'}（已缓存 ${snapshot.covered} / ${total} ${word}）`;
+    refs.preloadIconUse.setAttribute('href', '#i-refresh');
+    refs.preloadHint.textContent = `后台预朗诵中断：${job.error || '语音服务暂时不可用'}（已缓存 ${snapshot.covered} / ${total} ${word}）。点按钮可重新开始，已合成的部分不会重复合成。`;
     return;
   }
 
