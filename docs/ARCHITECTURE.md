@@ -1,4 +1,4 @@
-# 声译 v1.2.6 · 架构文档
+# 声译 v1.2.7 · 架构文档
 
 > 本文档与 `docs/diagrams/shengyi-architecture.drawio` 保持同步。图中所有架构图均由 draw.io 绘制并导出为 PNG（非文本图）；修改图后请重新导出并覆盖 `docs/diagrams/*.png`。
 

@@ -1,4 +1,4 @@
-# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.6
+# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.7
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-00D4FF.svg)](LICENSE)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4.svg)](extension/manifest.json)
@@ -94,7 +94,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 ### 1.2 加载扩展
 
 1. 打开 `chrome://extensions`，开启右上角「开发者模式」。
-2. 点「加载已解压的扩展程序」，选择本项目的 **`extension`** 文件夹（或解压 `shengyi-extension-1.2.6.zip` 后的文件夹）。
+2. 点「加载已解压的扩展程序」，选择本项目的 **`extension`** 文件夹（或解压 `shengyi-extension-1.2.7.zip` 后的文件夹）。
 3. 首次安装会自动打开使用指南页 `welcome/welcome.html`；把它固定到工具栏，方便随时点击。
 4. 修改任何文件后，在 `chrome://extensions` 的「声译」卡片点刷新按钮即可生效。
 
@@ -351,7 +351,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 ```text
 shengyi/
 ├── extension/                      # ← 在 chrome://extensions 里加载这一层
-│   ├── manifest.json               # Manifest V3，v1.2.6（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
+│   ├── manifest.json               # Manifest V3，v1.2.7（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
 │   ├── background/
 │   │   ├── service-worker.js       # 工具栏 / 右键菜单 / 消息总线 / alarms 唤醒 / 生命周期清理
 │   │   ├── prefetch.js             # 后台分段预朗诵（批次、单段重试、waiting 自动恢复、保活）
@@ -515,6 +515,6 @@ CI 会在每次 PR 上自动跑单元测试、语法检查、凭据扫描与打�
 
 ---
 
-声译 v1.2.6 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
+声译 v1.2.7 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
 
 开源许可：[MIT](LICENSE) © 2026 声译 / 拿客声译 contributors

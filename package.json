@@ -1,6 +1,6 @@
 {
   "name": "shengyi-extension-workspace",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "private": true,
   "type": "module",
   "description": "声译 · 网页朗读与翻译 Chrome 扩展（扩展本身无需构建，此文件仅用于本地测试）",
