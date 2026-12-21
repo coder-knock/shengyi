@@ -40,6 +40,8 @@ const KEEPALIVE_ALARM = 'vb-prefetch-keepalive';
 const RETRY_ALARM = 'vb-prefetch-retry';
 /** 语音桥探活超时（毫秒）。探活只是确认桥在不在，不需要等合成那么久。 */
 const PROBE_TIMEOUT_MS = 2500;
+/** 等待期间的探活节奏（毫秒）：桥恢复后应尽快继续合成。 */
+const WAITING_PROBE_INTERVAL_MS = 5000;
 
 let activeJob = null;
 let jobLoaded = false;
@@ -49,6 +51,8 @@ let waitingKeepAlive = null;
 let waitingJobId = '';
 /** 当前等待定时器的目标时间点：用于判断是否需要重新调度。 */
 let waitingTargetAt = 0;
+/** 等待期间的探活轮询：桥恢复后立刻恢复合成，不受退避节奏限制。 */
+let waitingProbe = null;
 
 /** 明确不可重试的错误：参数错误、鉴权失败、目标不存在、请求体过大。 */
 export function isPermanentPrefetchError(error) {
@@ -547,9 +551,42 @@ function clearWaitingTimer() {
   waitingTimer = null;
   if (waitingKeepAlive) clearInterval(waitingKeepAlive);
   waitingKeepAlive = null;
+  if (waitingProbe) clearInterval(waitingProbe);
+  waitingProbe = null;
   waitingJobId = '';
   waitingTargetAt = 0;
   safeAlarmClear(RETRY_ALARM);
+}
+
+/**
+ * 等待期间的探活轮询。
+ *
+ * 退避节奏会越来越慢（最慢 10 分钟一次），但「语音桥什么时候启动」
+ * 是不可预测的 —— 用户可能随手就把它启动了，不该让他等 10 分钟。
+ *
+ * 所以在等待期间另开一个固定节奏的探活（默认 5 秒）：
+ * 桥一恢复就立刻恢复合成，不必等退避到期。
+ * 探活只是 GET /health，开销远小于一次完整合成。
+ */
+function startWaitingProbe(job) {
+  if (waitingProbe) return;
+  waitingProbe = setInterval(() => {
+    if (!job || job.status !== 'waiting') {
+      clearWaitingProbe();
+      return;
+    }
+    probeBridge(job).then((alive) => {
+      if (!alive) return;
+      // 桥回来了：立刻恢复，不必等退避到期。
+      clearWaitingProbe();
+      resumeWaitingJob(job.id, { immediate: true }).catch(() => {});
+    }).catch(() => {});
+  }, WAITING_PROBE_INTERVAL_MS);
+}
+
+function clearWaitingProbe() {
+  if (waitingProbe) clearInterval(waitingProbe);
+  waitingProbe = null;
 }
 
 /**
@@ -565,7 +602,11 @@ function scheduleWaitingResume(job) {
   if (!job) return;
   const targetAt = Number(job.retryAt) || (Date.now() + WAITING_FAST_DELAYS_MS[0]);
   // 已有定时器且目标时间未变 → 保持现状，避免被反复重置。
-  if (waitingTimer && waitingJobId === job.id && waitingTargetAt === targetAt) return;
+  if (waitingTimer && waitingJobId === job.id && waitingTargetAt === targetAt) {
+    // 探活轮询独立于退避节奏，即使定时器没变也保证它在跑。
+    startWaitingProbe(job);
+    return;
+  }
 
   clearWaitingTimer();
   const wait = Math.max(1500, targetAt - Date.now());
@@ -580,6 +621,8 @@ function scheduleWaitingResume(job) {
       // 忽略
     }
   }, 20000);
+  // 探活独立于退避节奏：桥一恢复就立刻继续合成。
+  startWaitingProbe(job);
   waitingTimer = setTimeout(() => {
     waitingTimer = null;
     waitingTargetAt = 0;
@@ -614,20 +657,28 @@ async function probeBridge(job) {
   }
 }
 
-async function resumeWaitingJob(jobId) {
+/**
+ * 恢复一个处于 waiting 的任务。
+ *
+ * immediate=true 表示「已经确认语音桥在线，不必再等退避到期」——
+ * 探活轮询发现桥回来时会走这条路径。
+ */
+async function resumeWaitingJob(jobId, { immediate = false } = {}) {
   const job = await loadJob();
   if (!job || job.id !== jobId || job.status !== 'waiting') return;
-  if (job.retryAt && job.retryAt > Date.now() + 250) {
+  if (!immediate && job.retryAt && job.retryAt > Date.now() + 250) {
     scheduleWaitingResume(job);
     return;
   }
   clearWaitingTimer();
+  clearWaitingProbe();
 
   // 先探活：桥已经回来了就立刻重试，把「等满一个退避周期」的空等省掉。
-  const alive = await probeBridge(job);
+  const alive = immediate ? true : await probeBridge(job);
   if (!alive) {
     // 桥还没起来：保持等待状态，按退避节奏继续探。
-    // 轮次照常推进 —— 桥长时间没启动时，探活频率应逐步降低而不是一直 3 秒一次。
+    // 轮次照常推进 —— 桥长时间没启动时，合成重试频率应逐步降低；
+    // 但探活仍保持固定节奏，桥一恢复就立刻继续。
     const round = (Number(job.retryRound) || 0) + 1;
     const delayMs = prefetchWaitingDelayMs(round);
     job.status = 'waiting';
