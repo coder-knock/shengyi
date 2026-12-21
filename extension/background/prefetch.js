@@ -249,6 +249,8 @@ function normalizeStoredJob(raw, storedItems = null) {
     retryAt: Math.max(0, Number(raw.retryAt) || 0),
     source: raw.source === 'manual' ? 'manual' : 'auto',
     tabId: typeof raw.tabId === 'number' ? raw.tabId : null,
+    site: typeof raw.site === 'string' ? raw.site.slice(0, 120) : '',
+    url: typeof raw.url === 'string' ? raw.url.slice(0, 400) : '',
     createdAt: Number(raw.createdAt) || Date.now(),
     updatedAt: Number(raw.updatedAt) || Date.now()
   };
@@ -373,7 +375,13 @@ async function synthesizeItem(job, item, isActive) {
         const cached = await getCachedAudio(item.key).catch(() => null);
         if (!cached) {
           const blob = await fetchBridgeAudio(job, item.text);
-          await putCachedAudio(item.key, blob, { text: item.text, voice: job.voice, rateToken: job.rateToken });
+          await putCachedAudio(item.key, blob, {
+            text: item.text,
+            voice: job.voice,
+            rateToken: job.rateToken,
+            site: job.site || '',
+            url: job.url || ''
+          });
         }
       }
       return { ok: true };
@@ -857,6 +865,8 @@ export async function handlePrefetchStart(payload) {
   const existing = await loadJob();
   if (existing && existing.signature === raw.signature && (existing.status === 'running' || existing.status === 'waiting')) {
     if (typeof raw.tabId === 'number') existing.tabId = raw.tabId;
+    if (typeof raw.site === 'string' && raw.site.trim()) existing.site = raw.site.trim().slice(0, 120);
+    if (typeof raw.url === 'string' && raw.url.trim()) existing.url = raw.url.trim().slice(0, 400);
     const nextBridge = String(raw.bridgeUrl || '').trim().replace(/\/+$/, '');
     if (nextBridge && nextBridge !== existing.bridgeUrl) existing.bridgeUrl = nextBridge;
     if (existing.status === 'waiting') {
@@ -892,6 +902,8 @@ export async function handlePrefetchStart(payload) {
   const bridgeUrl = String(raw.bridgeUrl || 'http://127.0.0.1:8765').replace(/\/+$/, '');
   const source = raw.source === 'manual' ? 'manual' : 'auto';
   const tabId = typeof raw.tabId === 'number' ? raw.tabId : null;
+  const site = typeof raw.site === 'string' ? raw.site.trim().slice(0, 120) : '';
+  const url = typeof raw.url === 'string' ? raw.url.trim().slice(0, 400) : '';
 
   const grouped = new Map();
   texts.forEach((text) => {
@@ -945,6 +957,8 @@ export async function handlePrefetchStart(payload) {
     retryAt: 0,
     source,
     tabId,
+    site,
+    url,
     createdAt: now,
     updatedAt: now
   };

@@ -24,6 +24,8 @@ const state = {
   rate: 1,
   bridgeUrl: 'http://127.0.0.1:8765',
   granularity: 'paragraph',
+  site: '',
+  url: '',
   currentIndex: 0,
   audioIndex: -1,
   hasStarted: false,
@@ -133,7 +135,9 @@ async function fetchAudioBlob(text, voice, rate, { background = false } = {}) {
       }
       const blob = await requestBridge(text, voice, rate, { background });
       rememberBlob(key, blob);
-      putCachedAudio(key, blob, { text, voice, rateToken: toEdgeRate(rate) }).catch(() => {});
+      putCachedAudio(key, blob, {
+        text, voice, rateToken: toEdgeRate(rate), site: state.site || '', url: state.url || ''
+      }).catch(() => {});
       return blob;
     } finally {
       inFlight.delete(key);
@@ -413,6 +417,8 @@ function loadSession(message) {
   state.rate = clampRate(session.rate);
   state.bridgeUrl = normalizeBridgeUrl(session.bridgeUrl || 'http://127.0.0.1:8765');
   state.granularity = session.granularity === 'sentence' ? 'sentence' : 'paragraph';
+  state.site = typeof session.site === 'string' ? session.site.slice(0, 120) : '';
+  state.url = typeof session.url === 'string' ? session.url.slice(0, 400) : '';
   // startIndex 由调用方放在消息顶层（恢复会话时尤其重要，否则会退回第 1 段）
   const startIndex = message && message.startIndex !== undefined ? message.startIndex : session.startIndex;
   state.currentIndex = clampIndex(startIndex, state.chunks.length);

@@ -115,6 +115,9 @@ export async function putCachedAudio(key, blob, meta = null) {
     if (typeof meta.text === 'string' && meta.text) record.text = meta.text.slice(0, 600);
     if (typeof meta.voice === 'string' && meta.voice) record.voice = meta.voice;
     if (typeof meta.rateToken === 'string' && meta.rateToken) record.rateToken = meta.rateToken;
+    // 站点归属：仅用于缓存管理里按站点查看 / 清理，不参与缓存键（同文本仍跨站复用）。
+    if (typeof meta.site === 'string' && meta.site) record.site = meta.site.slice(0, 120);
+    if (typeof meta.url === 'string' && meta.url) record.url = meta.url.slice(0, 400);
   }
   await runTransaction('readwrite', (store) => store.put(record, key));
 }
@@ -145,7 +148,9 @@ export async function getAudioCacheEntries() {
         savedAt: Number(value.savedAt) || 0,
         voice: typeof value.voice === 'string' && value.voice ? value.voice : (parts[0] || ''),
         rateToken: typeof value.rateToken === 'string' && value.rateToken ? value.rateToken : (parts[1] || '+0%'),
-        text: typeof value.text === 'string' ? value.text : ''
+        text: typeof value.text === 'string' ? value.text : '',
+        site: typeof value.site === 'string' ? value.site : '',
+        url: typeof value.url === 'string' ? value.url : ''
       });
       cursor.continue();
     };

@@ -22,7 +22,7 @@
     "preview": "python3 scripts/build-preview.py && python3 -m http.server 8090",
     "package": "bash scripts/package.sh",
     "brand": "node scripts/build-brand.mjs",
-    "test:panel": "node tests/panel-dom.mjs",
+    "test:panel": "node tests/panel-dom.mjs && node tests/site-reuse-panel.mjs",
     "docs": "node scripts/build-docs.mjs"
   }
 }

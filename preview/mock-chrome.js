@@ -109,6 +109,7 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   let extractorInjected = false;
+  let extractCalls = 0;
 
   // ---------------------------------------------------------------------------
   // 模拟 Service Worker 的后台分段预朗诵（写入真实 IndexedDB，便于验证刷新后直接播放）
@@ -155,7 +156,7 @@
       for (const item of batch) {
         if (job.status !== 'running') return;
         try {
-          await putCachedAudio(item.key, silentMp3Blob(), { text: item.text, voice: job.voice, rateToken: mockToEdgeRate(job.rate) });
+          await putCachedAudio(item.key, silentMp3Blob(), { text: item.text, voice: job.voice, rateToken: mockToEdgeRate(job.rate), site: job.site || '', url: job.url || '' });
         } catch (error) { /* 忽略缓存写入失败 */ }
         if (job.status !== 'running') return;
         if (!job.completedKeys.includes(item.key)) {
@@ -217,6 +218,8 @@
         error: '',
         source: payload.source === 'manual' ? 'manual' : 'auto',
         tabId: typeof payload.tabId === 'number' ? payload.tabId : null,
+        site: typeof payload.site === 'string' ? payload.site : '',
+        url: typeof payload.url === 'string' ? payload.url : '',
         updatedAt: Date.now()
       };
       const entry = { job, queue: pending, putCachedAudio: cache.putCachedAudio };
@@ -284,6 +287,7 @@
       },
       async sendMessage(_tabId, message) {
         if (!message || message.type !== 'VB_EXTRACT') return null;
+        if (!message.preferSelection) extractCalls += 1;
         await sleep(120);
         if (message.preferSelection) {
           if (!hasSelection) {
@@ -454,6 +458,7 @@
   window.__shengyiPreview = {
     article: BASE_ARTICLE,
     translations: TRANSLATIONS,
+    get extractCalls() { return extractCalls; },
     setSelection(value) { hasSelection = Boolean(value); },
     setSynthOffline(value) { synthOffline = Boolean(value); },
     get notionRequests() { return notionRequests; },

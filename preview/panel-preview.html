@@ -597,6 +597,14 @@
 
           <div class="setting-line">
             <div>
+              <div class="switch-title">站点识别与 AI 分析缓存</div>
+              <div class="field-hint" id="site-cache-info">按站点记住语言识别、页面朗读稿与英语分析结果；设置未变时下次直接复用，不再重新生成。</div>
+            </div>
+            <button type="button" id="manage-site-cache-btn" class="btn ghost small">管理站点缓存</button>
+          </div>
+
+          <div class="setting-line">
+            <div>
               <div class="switch-title">使用指南与示例文章</div>
               <div class="field-hint">查看三步上手、快捷键说明与演示页面。</div>
             </div>
@@ -741,6 +749,7 @@
             <svg aria-hidden="true"><use href="#i-translate"/></svg>
             <span id="english-analyze-label">AI 分析短语与生词</span>
           </button>
+          <button type="button" id="english-reanalyze-btn" class="btn ghost small" hidden>重新分析</button>
           <button type="button" id="english-cancel-btn" class="btn ghost small" hidden>取消</button>
         </div>
         <div id="english-status" class="inline-notice info" hidden></div>
@@ -770,7 +779,7 @@
       <div class="dialog-head">
         <div>
           <h2 id="cache-dialog-title">缓存管理</h2>
-          <p id="cache-dialog-desc" class="field-hint cache-desc">勾选想删除的条目；删除后，对应内容下次朗读或翻译时会重新生成。</p>
+          <p id="cache-dialog-desc" class="field-hint cache-desc">勾选想删除的条目；删除后，对应内容在下次使用时会重新生成。语音、翻译、站点识别（语言识别画像 / 页面朗读稿）与 AI 分析缓存都只保存在本机。</p>
         </div>
         <button type="button" class="icon-btn" data-close-dialog aria-label="关闭缓存管理">
           <svg aria-hidden="true"><use href="#i-close"/></svg>
@@ -779,12 +788,18 @@
 
       <div class="dialog-body cache-body">
         <div class="tabs cache-tabs" role="tablist" aria-label="缓存类型">
-          <button type="button" class="tab-btn" id="cache-tab-audio" role="tab" aria-selected="true" aria-controls="cache-panel-audio">语音缓存 <span class="cache-tab-count" id="cache-tab-audio-count">0</span></button>
-          <button type="button" class="tab-btn" id="cache-tab-translate" role="tab" aria-selected="false" aria-controls="cache-panel-translate" tabindex="-1">翻译缓存 <span class="cache-tab-count" id="cache-tab-translate-count">0</span></button>
+          <button type="button" class="tab-btn" id="cache-tab-audio" data-cache-tab="audio" role="tab" aria-selected="true" aria-controls="cache-panel-audio">语音缓存 <span class="cache-tab-count" id="cache-tab-audio-count">0</span></button>
+          <button type="button" class="tab-btn" id="cache-tab-translate" data-cache-tab="translate" role="tab" aria-selected="false" aria-controls="cache-panel-translate" tabindex="-1">翻译缓存 <span class="cache-tab-count" id="cache-tab-translate-count">0</span></button>
+          <button type="button" class="tab-btn" id="cache-tab-site" data-cache-tab="site" role="tab" aria-selected="false" aria-controls="cache-panel-site" tabindex="-1">站点识别 <span class="cache-tab-count" id="cache-tab-site-count">0</span></button>
+          <button type="button" class="tab-btn" id="cache-tab-english" data-cache-tab="english" role="tab" aria-selected="false" aria-controls="cache-panel-english" tabindex="-1">AI 分析 <span class="cache-tab-count" id="cache-tab-english-count">0</span></button>
         </div>
 
         <section id="cache-panel-audio" class="cache-panel" role="tabpanel" aria-labelledby="cache-tab-audio">
           <div class="cache-toolbar">
+            <label class="cache-filter">
+              <span class="visually-hidden">按站点筛选语音缓存</span>
+              <span class="select-wrap select-block"><select id="cache-audio-site-filter" class="select cache-select"></select></span>
+            </label>
             <label class="cache-filter">
               <span class="visually-hidden">按音色筛选语音缓存</span>
               <span class="select-wrap select-block"><select id="cache-audio-voice-filter" class="select cache-select"></select></span>
@@ -808,6 +823,10 @@
         <section id="cache-panel-translate" class="cache-panel" role="tabpanel" aria-labelledby="cache-tab-translate" hidden>
           <div class="cache-toolbar">
             <label class="cache-filter">
+              <span class="visually-hidden">按站点筛选翻译缓存</span>
+              <span class="select-wrap select-block"><select id="cache-translate-site-filter" class="select cache-select"></select></span>
+            </label>
+            <label class="cache-filter">
               <span class="visually-hidden">按目标语言筛选翻译缓存</span>
               <span class="select-wrap select-block"><select id="cache-translate-lang-filter" class="select cache-select"></select></span>
             </label>
@@ -825,6 +844,50 @@
           </div>
           <div id="cache-translate-list" class="cache-list" role="group" aria-label="翻译缓存条目"></div>
           <p id="cache-translate-empty" class="cache-empty" hidden>还没有翻译缓存。翻译完成的段落会缓存在这里，重复翻译不再请求引擎。</p>
+        </section>
+
+        <section id="cache-panel-site" class="cache-panel" role="tabpanel" aria-labelledby="cache-tab-site" hidden>
+          <div class="cache-toolbar">
+            <label class="cache-filter">
+              <span class="visually-hidden">按类型筛选站点识别缓存</span>
+              <span class="select-wrap select-block"><select id="cache-site-type-filter" class="select cache-select"></select></span>
+            </label>
+            <label class="cache-search">
+              <span class="visually-hidden">搜索站点、页面标题或网址</span>
+              <input id="cache-site-search" class="input cache-input" type="search" placeholder="搜索站点 / 页面标题…" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <div class="cache-list-head">
+            <label class="cache-select-all" for="cache-site-select-all">
+              <input type="checkbox" id="cache-site-select-all">
+              <span>全选当前筛选结果</span>
+            </label>
+            <span id="cache-site-summary" class="cache-summary" aria-live="polite">正在读取…</span>
+          </div>
+          <div id="cache-site-list" class="cache-list" role="group" aria-label="站点语言识别与页面朗读稿缓存"></div>
+          <p id="cache-site-empty" class="cache-empty" hidden>还没有站点识别缓存。提取网页并切换语言段后，结果会按站点记住，下次打开同一站点直接复用。</p>
+        </section>
+
+        <section id="cache-panel-english" class="cache-panel" role="tabpanel" aria-labelledby="cache-tab-english" hidden>
+          <div class="cache-toolbar">
+            <label class="cache-filter">
+              <span class="visually-hidden">按站点筛选 AI 分析缓存</span>
+              <span class="select-wrap select-block"><select id="cache-english-site-filter" class="select cache-select"></select></span>
+            </label>
+            <label class="cache-search">
+              <span class="visually-hidden">搜索英文段落、模型或来源</span>
+              <input id="cache-english-search" class="input cache-input" type="search" placeholder="搜索英文段落 / 模型…" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <div class="cache-list-head">
+            <label class="cache-select-all" for="cache-english-select-all">
+              <input type="checkbox" id="cache-english-select-all">
+              <span>全选当前筛选结果</span>
+            </label>
+            <span id="cache-english-summary" class="cache-summary" aria-live="polite">正在读取…</span>
+          </div>
+          <div id="cache-english-list" class="cache-list" role="group" aria-label="AI 分析缓存条目"></div>
+          <p id="cache-english-empty" class="cache-empty" hidden>还没有 AI 分析缓存。用「英语词卡」分析英文段落后，只要模型、目标水平与提示词不变，下次会直接复用结果。</p>
         </section>
       </div>
 

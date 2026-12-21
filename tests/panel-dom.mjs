@@ -7,7 +7,7 @@ import { installFakeIndexedDB } from '../scripts/fake-indexeddb.mjs';
 
 const { parseHTML } = createRequire(import.meta.url)('linkedom');
 const { window } = parseHTML(readFileSync('extension/sidepanel/sidepanel.html', 'utf8'));
-const { document, Element, HTMLElement, Event } = window;
+const { document, Element, HTMLElement, Event, HTMLInputElement } = window;
 let highlighted;
 let selection = null;
 let plays = 0;
@@ -27,10 +27,28 @@ class Audio extends EventTarget {
   removeAttribute() { this.src = ''; this.readyState = 0; }
 }
 
-Object.assign(globalThis, { window, document, Element, HTMLElement, Audio, location: { search: '' } });
+Object.assign(globalThis, { window, document, Element, HTMLElement, HTMLInputElement, Audio, location: { search: '' } });
 window.matchMedia = () => ({ matches: true });
 window.getSelection = () => selection;
 installFakeIndexedDB();
+// linkedom 没有实现原生 <dialog> 的 showModal/close/open：补一个最小可用版本，便于验收弹窗流程。
+document.querySelectorAll('dialog').forEach((dialog) => {
+  dialog.showModal = function () { this.setAttribute('open', ''); };
+  dialog.close = function (value) {
+    if (!this.hasAttribute('open')) return;
+    this.removeAttribute('open');
+    if (value !== undefined) this.returnValue = String(value);
+    this.dispatchEvent(new window.Event('close'));
+  };
+  Object.defineProperty(dialog, 'open', {
+    configurable: true,
+    get() { return this.hasAttribute('open'); },
+    set(value) {
+      if (value) this.setAttribute('open', '');
+      else this.removeAttribute('open');
+    }
+  });
+});
 await import('../preview/mock-chrome.js');
 const settings = await chrome.storage.local.get('vb_settings');
 Object.assign(settings.vb_settings, { autoPregen: false, autoReadTranslation: false });
@@ -99,6 +117,117 @@ async function run() {
   const afterSwitch = $('#player-chunk-info').textContent;
   assert.doesNotMatch(afterSwitch, /第 1 \//, '切到译文不应回到第 1 段');
   console.log('✓ 点击原文句子后切换译文仍保持段落');
+
+  // -----------------------------------------------------------------------
+  // 站点识别缓存 / 英语 AI 分析复用 / 缓存管理
+  // -----------------------------------------------------------------------
+  const siteStore = await chrome.storage.local.get(['vb_site_profiles', 'vb_site_materials']);
+  const profile = siteStore.vb_site_profiles && siteStore.vb_site_profiles.sites['example.com'];
+  assert.ok(profile, '提取后应写入站点语言识别画像');
+  assert.equal(profile.lang, 'zh');
+  assert.equal(profile.summary.zh.count, 13);
+  const material = siteStore.vb_site_materials && siteStore.vb_site_materials.pages['https://example.com/read-slowly'];
+  assert.ok(material, '提取后应写入页面朗读稿缓存');
+  assert.equal(material.blocks.length, 13);
+  assert.equal(material.site, '声译 · 示例文章');
+  console.log('✓ 提取后自动写入站点语言识别画像与页面朗读稿缓存');
+
+  // 英语 AI 分析：首次调用模型并写缓存，再次分析直接复用，不重复调用模型
+  $('#english-card-btn').click();
+  await check(() => $('#english-dialog').hasAttribute('open'));
+  const englishInput = $('#english-text');
+  englishInput.value = 'Information pours in like a tide. We are skimming an article instead of reading it.';
+  englishInput.dispatchEvent(new Event('input', { bubbles: true }));
+  const analyzeBtn = $('#english-analyze-btn');
+  analyzeBtn.click();
+  await check(() => document.querySelectorAll('.english-result-card').length > 0);
+  const firstCardCount = document.querySelectorAll('.english-result-card').length;
+  assert.ok(firstCardCount >= 5, '模拟 AI 应返回短语与单词');
+  let englishStore = await chrome.storage.local.get('vb_english_analysis_cache');
+  let englishEntries = Object.values((englishStore.vb_english_analysis_cache || {}).entries || {});
+  assert.equal(englishEntries.length, 1);
+  assert.equal(englishEntries[0].source.site, '声译 · 示例文章');
+
+  // 设置与文本未变：再点「AI 分析」直接复用缓存
+  analyzeBtn.click();
+  await check(() => $('#english-status').textContent.includes('已复用'));
+  assert.equal(document.querySelectorAll('.english-result-card').length, firstCardCount);
+  assert.equal($('#english-reanalyze-btn').hidden, false);
+  englishStore = await chrome.storage.local.get('vb_english_analysis_cache');
+  assert.equal(Object.keys(englishStore.vb_english_analysis_cache.entries).length, 1);
+  console.log('✓ 英语 AI 分析：同文本同设置复用缓存，并显示「重新分析」');
+
+  // 重新分析：忽略缓存重新调用模型并更新同一条缓存
+  $('#english-reanalyze-btn').click();
+  await check(() => $('#english-status').textContent.includes('已重新分析'));
+  englishStore = await chrome.storage.local.get('vb_english_analysis_cache');
+  assert.equal(Object.keys(englishStore.vb_english_analysis_cache.entries).length, 1);
+
+  // 切换目标水平 → 缓存键变化，需要重新生成
+  const levelSelect = $('#english-level');
+  levelSelect.value = 'B2';
+  levelSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  analyzeBtn.click();
+  await wait(120);
+  let levelEntryCount = 1;
+  for (let i = 0; i < 80 && levelEntryCount < 2; i += 1) {
+    await wait(50);
+    englishStore = await chrome.storage.local.get('vb_english_analysis_cache');
+    levelEntryCount = Object.keys((englishStore.vb_english_analysis_cache || {}).entries || {}).length;
+  }
+  assert.equal(levelEntryCount, 2, '切换目标水平后应生成新的缓存条目');
+  $('#english-dialog').querySelector('[data-close-dialog]').click();
+  assert.equal($('#english-dialog').hasAttribute('open'), false);
+  console.log('✓ 英语 AI 分析：重新分析更新缓存，改目标水平后重新生成新条目');
+
+  // 缓存管理：站点识别页签展示画像与朗读稿，可逐条删除 / 清空全部
+  $('#open-settings').click();
+  $('#tab-general').click();
+  await check(() => $('#site-cache-info').textContent.includes('1 个站点'));
+  $('#manage-site-cache-btn').click();
+  await check(() => document.querySelectorAll('#cache-site-list .cache-row').length === 2);
+  assert.equal($('#cache-tab-site-count').textContent, '2');
+  assert.equal($('#cache-panel-site').hidden, false);
+  assert.equal($('#cache-panel-audio').hidden, true);
+  const materialRow = document.querySelector('#cache-site-list .cache-row[data-key^="page:"]');
+  assert.ok(materialRow);
+  assert.match(materialRow.textContent, /页面朗读稿/);
+  assert.match(materialRow.textContent, /13 段/);
+  // 只勾选页面朗读稿并删除 → 站点画像保留
+  const materialCheckbox = materialRow.querySelector('input[type="checkbox"]');
+  materialCheckbox.checked = true;
+  materialCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+  $('#cache-delete-selected-btn').click();
+  await check(() => document.querySelectorAll('#cache-site-list .cache-row').length === 1);
+  const siteAfter = await chrome.storage.local.get(['vb_site_profiles', 'vb_site_materials']);
+  assert.ok(siteAfter.vb_site_profiles.sites['example.com']);
+  assert.deepEqual(siteAfter.vb_site_materials.pages, {});
+  console.log('✓ 缓存管理：站点识别页签逐条删除页面朗读稿，站点画像保留');
+
+  // AI 分析页签：按站点筛选 + 删除一条 + 清空本类全部
+  $('#cache-tab-english').click();
+  await check(() => document.querySelectorAll('#cache-english-list .cache-row').length === 2);
+  const englishSiteOptions = [...$('#cache-english-site-filter').querySelectorAll('option')].map((option) => option.textContent);
+  assert.ok(englishSiteOptions.some((label) => label.includes('声译 · 示例文章')));
+  const firstEnglishRow = document.querySelector('#cache-english-list .cache-row');
+  const englishCheckbox = firstEnglishRow.querySelector('input[type="checkbox"]');
+  englishCheckbox.checked = true;
+  englishCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+  $('#cache-delete-selected-btn').click();
+  await check(() => document.querySelectorAll('#cache-english-list .cache-row').length === 1);
+  $('#cache-clear-all-btn').click();
+  $('#cache-clear-all-btn').click();
+  await check(() => document.querySelectorAll('#cache-english-list .cache-row').length === 0);
+  await wait(100);
+  englishStore = await chrome.storage.local.get('vb_english_analysis_cache');
+  assert.deepEqual(englishStore.vb_english_analysis_cache.entries, {});
+  console.log('✓ 缓存管理：AI 分析页签按站点筛选，删除所选与二次确认清空全部');
+
+  // 语音缓存条目带站点标签（此前播放 / 翻译时已写入）
+  $('#cache-tab-audio').click();
+  await wait(120);
+  assert.match($('#cache-audio-list').textContent, /站点：声译 · 示例文章/);
+  console.log('✓ 缓存管理：语音缓存条目显示站点归属');
 }
 
 run().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

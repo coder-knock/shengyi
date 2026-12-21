@@ -2052,6 +2052,11 @@ body.settings-only dialog.dialog {
 
 .cache-tabs {
   margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.cache-tabs .tab-btn {
+  flex: 1 1 auto;
 }
 
 .cache-tab-count {

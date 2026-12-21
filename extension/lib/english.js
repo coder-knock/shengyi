@@ -5,13 +5,26 @@
 //   3. 以历史记录判断陌生度：本地 chrome.storage.local 记录曾分析 / 生成过卡片的词，Notion 词卡库可并入历史。
 
 import { chatCompletionsUrl, cleanModelOutput, isAbortError } from './providers.js';
+import { shortHash } from './text.js';
 
 export const ENGLISH_HISTORY_KEY = 'vb_english_history';
+export const ENGLISH_ANALYSIS_CACHE_KEY = 'vb_english_analysis_cache';
 export const ENGLISH_LEVELS = ['A2', 'B1', 'B2', 'C1'];
 
 const MAX_HISTORY_ENTRIES = 600;
 const MAX_TEXT_CHARS = 6000;
 const LEVEL_SET = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+
+/**
+ * AI 分析缓存：同一个英文段落 + 同一组设置（AI 接口 / 模型 / 目标水平 / 提示词版本）
+ * 只生成一次，之后直接复用分析结果，不重复调用模型。
+ * 设置（模型、Base URL、水平）或提示词版本变化 → 缓存键变化 → 自动重新生成；
+ * 学习历史不进入缓存键：复用时用当前历史重新标注「新词 / 复习 / 已掌握」，避免历史变化导致缓存永远不命中。
+ */
+export const ENGLISH_ANALYSIS_CACHE_VERSION = 1;
+export const ENGLISH_PROMPT_VERSION = 1;
+export const ENGLISH_ANALYSIS_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_ENGLISH_ANALYSIS_ENTRIES = 40;
 
 /** 规范化词 / 短语的索引键：小写、统一撇号、去掉标点与多余空白。 */
 export function normalizeEnglishKey(value) {
@@ -345,7 +358,7 @@ export async function callEnglishAnalysis({ settings, text, history, level = 'B1
     error.code = 'AI_NOT_CONFIGURED';
     throw error;
   }
-  const bodyText = cleanText(text, MAX_TEXT_CHARS);
+  const bodyText = normalizeEnglishAnalysisText(text);
   if (!bodyText || !/[A-Za-z]{2,}/.test(bodyText)) {
     const error = new Error('请先粘贴或选中一段英文内容，再让 AI 分析短语与生词。');
     error.code = 'NOT_ENGLISH';
@@ -396,4 +409,184 @@ export async function callEnglishAnalysis({ settings, text, history, level = 'B1
   }
   const parsed = parseEnglishAnalysis(content);
   return { ...parsed, model };
+}
+
+// ---------------------------------------------------------------------------
+// AI 分析缓存：同设置 + 同文本复用结果，设置变动自动重新生成
+// ---------------------------------------------------------------------------
+
+/** 缓存使用的文本规范化：与发送给 AI 的正文完全一致（合并空白、截断到上限）。 */
+export function normalizeEnglishAnalysisText(text) {
+  return cleanText(text, MAX_TEXT_CHARS);
+}
+
+/** 当前 AI 设置的「身份」：设置未变 → 身份不变；换模型 / 接口 / 目标水平 / 提示词版本 → 身份变化。 */
+export function englishAnalysisIdentity({ settings, level = 'B1' } = {}) {
+  const openai = (settings && settings.openai) || {};
+  const baseUrl = String(openai.baseUrl || '').trim();
+  const model = String(openai.model || '').trim();
+  const targetLevel = LEVEL_SET.has(String(level).toUpperCase()) ? String(level).toUpperCase() : 'B1';
+  return {
+    endpoint: baseUrl ? chatCompletionsUrl(baseUrl) : '',
+    model,
+    level: targetLevel,
+    promptVersion: ENGLISH_PROMPT_VERSION,
+    cacheVersion: ENGLISH_ANALYSIS_CACHE_VERSION
+  };
+}
+
+/** 缓存键：文本指纹 + 设置身份。任一变化（例如模型或水平）都会得到不同的键。 */
+export function englishAnalysisCacheKey({ text, settings, level = 'B1' } = {}) {
+  const normalized = normalizeEnglishAnalysisText(text);
+  const identity = englishAnalysisIdentity({ settings, level });
+  return `v${ENGLISH_ANALYSIS_CACHE_VERSION}|${shortHash(JSON.stringify(identity))}|${normalized.length}|${shortHash(normalized)}`;
+}
+
+function sanitizeCachedItem(item, kind = 'word') {
+  if (!item || typeof item !== 'object') return null;
+  const text = cleanText(kind === 'phrase' ? (item.text || item.phrase) : (item.word || item.text), 120);
+  if (!text) return null;
+  const level = String(item.level || '').trim().toUpperCase();
+  return {
+    text,
+    meaning: cleanText(item.meaning, 260),
+    phonetic: cleanText(item.phonetic, 80),
+    partOfSpeech: cleanText(item.partOfSpeech, 40),
+    example: cleanText(item.example, 420),
+    note: cleanText(item.note, 420),
+    collocations: cleanText(item.collocations, 300),
+    reason: cleanText(item.reason, 220),
+    level: LEVEL_SET.has(level) ? level : ''
+  };
+}
+
+function sanitizeCachedAnalysis(analysis) {
+  if (!analysis || typeof analysis !== 'object') return null;
+  const phrases = (Array.isArray(analysis.phrases) ? analysis.phrases : []).map((item) => sanitizeCachedItem(item, 'phrase')).filter(Boolean).slice(0, 10);
+  const words = (Array.isArray(analysis.words) ? analysis.words : []).map((item) => sanitizeCachedItem(item, 'word')).filter(Boolean).slice(0, 12);
+  if (!phrases.length && !words.length) return null;
+  return { phrases, words };
+}
+
+function sanitizeCachedSource(source) {
+  const raw = source && typeof source === 'object' ? source : {};
+  return {
+    title: cleanText(raw.title, 140),
+    url: cleanText(raw.url, 400),
+    site: cleanText(raw.site, 80)
+  };
+}
+
+/** 规范化存储里的缓存对象：丢弃过期 / 损坏条目，按保存时间保留最近 MAX 条。 */
+export function normalizeEnglishAnalysisCache(raw, { now = Date.now(), ttlMs = ENGLISH_ANALYSIS_TTL_MS } = {}) {
+  const entriesRaw = raw && typeof raw === 'object' && raw.entries && typeof raw.entries === 'object' ? raw.entries : {};
+  const entries = [];
+  Object.entries(entriesRaw).forEach(([key, value]) => {
+    if (!value || typeof value !== 'object') return;
+    const savedAt = Number(value.savedAt) || 0;
+    if (!savedAt || now - savedAt >= ttlMs) return;
+    const analysis = sanitizeCachedAnalysis(value.analysis);
+    if (!analysis) return;
+    const level = String(value.level || '').trim().toUpperCase();
+    entries.push({
+      key: String(value.key || key),
+      textPreview: cleanText(value.textPreview, 120),
+      textLength: Math.max(0, Number(value.textLength) || 0),
+      level: LEVEL_SET.has(level) ? level : 'B1',
+      model: cleanText(value.model, 80),
+      baseUrl: cleanText(value.baseUrl, 200),
+      source: sanitizeCachedSource(value.source),
+      analysis,
+      savedAt
+    });
+  });
+  entries.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  const out = {};
+  entries.slice(0, Math.max(0, MAX_ENGLISH_ANALYSIS_ENTRIES)).forEach((entry) => {
+    out[entry.key] = entry;
+  });
+  return { version: ENGLISH_ANALYSIS_CACHE_VERSION, entries: out };
+}
+
+/** 构造一条可写入缓存的条目（分析结果用 parseEnglishAnalysis 清洗后的结构）。 */
+export function buildEnglishAnalysisCacheEntry({
+  key,
+  text,
+  level = 'B1',
+  settings,
+  source = null,
+  analysis,
+  now = Date.now()
+} = {}) {
+  if (!key) return null;
+  const cleanAnalysis = sanitizeCachedAnalysis(analysis);
+  if (!cleanAnalysis) return null;
+  const openai = (settings && settings.openai) || {};
+  const normalizedText = normalizeEnglishAnalysisText(text);
+  const targetLevel = LEVEL_SET.has(String(level).toUpperCase()) ? String(level).toUpperCase() : 'B1';
+  return {
+    key: String(key),
+    textPreview: cleanText(normalizedText, 120),
+    textLength: normalizedText.length,
+    level: targetLevel,
+    model: cleanText(openai.model, 80),
+    baseUrl: cleanText(openai.baseUrl, 200),
+    source: sanitizeCachedSource(source),
+    analysis: cleanAnalysis,
+    savedAt: Number(now) || Date.now()
+  };
+}
+
+function englishCacheStorage() {
+  try {
+    return globalThis.chrome && chrome.storage && chrome.storage.local ? chrome.storage.local : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+export async function loadEnglishAnalysisCache() {
+  const area = englishCacheStorage();
+  if (!area) return { version: ENGLISH_ANALYSIS_CACHE_VERSION, entries: {} };
+  try {
+    const stored = await area.get(ENGLISH_ANALYSIS_CACHE_KEY);
+    return normalizeEnglishAnalysisCache(stored && stored[ENGLISH_ANALYSIS_CACHE_KEY]);
+  } catch (error) {
+    return { version: ENGLISH_ANALYSIS_CACHE_VERSION, entries: {} };
+  }
+}
+
+export async function saveEnglishAnalysisCache(cache) {
+  const normalized = normalizeEnglishAnalysisCache({ entries: cache && cache.entries ? cache.entries : cache });
+  const area = englishCacheStorage();
+  if (area) {
+    try {
+      await area.set({ [ENGLISH_ANALYSIS_CACHE_KEY]: normalized });
+    } catch (error) {
+      // 存储失败不回滚界面结果，下次分析再写入
+    }
+  }
+  return normalized;
+}
+
+/** 写入（或覆盖）一条分析缓存，返回最新缓存对象。 */
+export async function putEnglishAnalysisCacheEntry(entry) {
+  const current = await loadEnglishAnalysisCache();
+  if (!entry || !entry.key) return current;
+  current.entries[entry.key] = entry;
+  return saveEnglishAnalysisCache(current);
+}
+
+/** 按 key 删除若干条分析缓存，返回最新缓存对象。 */
+export async function deleteEnglishAnalysisCacheEntries(keys) {
+  const list = (Array.isArray(keys) ? keys : [keys]).filter((key) => typeof key === 'string' && key);
+  const current = await loadEnglishAnalysisCache();
+  list.forEach((key) => {
+    delete current.entries[key];
+  });
+  return saveEnglishAnalysisCache(current);
+}
+
+export async function clearEnglishAnalysisCache() {
+  return saveEnglishAnalysisCache({ entries: {} });
 }

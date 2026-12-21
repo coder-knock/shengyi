@@ -32,8 +32,16 @@ import {
 import {
   loadEnglishHistory, saveEnglishHistory, mergeNotionWordsIntoHistory, summarizeHistory,
   historyStatsText, annotateCandidates, recordAnalysisInHistory, recordCardsSaved,
-  callEnglishAnalysis, normalizeEnglishHistory, createEmptyHistory
+  callEnglishAnalysis, normalizeEnglishHistory, createEmptyHistory,
+  loadEnglishAnalysisCache, putEnglishAnalysisCacheEntry, deleteEnglishAnalysisCacheEntries,
+  englishAnalysisCacheKey, buildEnglishAnalysisCacheEntry, ENGLISH_ANALYSIS_TTL_MS
 } from '../lib/english.js';
+import {
+  normalizeHost, summarizeLanguages, resolveSiteFilter, upsertSiteProfile,
+  buildMaterialCacheEntry, isMaterialReusable, getSiteMaterial, putSiteMaterial,
+  loadSiteProfiles, saveSiteProfiles, loadSiteCache, removeSiteCacheEntries,
+  listSiteCacheEntries, siteLangLabel, segmentLabel
+} from '../lib/site-cache.js';
 
 // ---------------------------------------------------------------------------
 // 启动参数：settings=1 时只显示设置面板（供选项页 / 独立设置弹窗复用）；tabId 可绑定原网页
@@ -167,24 +175,47 @@ const refs = {
   audioCacheInfo: $('audio-cache-info'),
   manageAudioCacheBtn: $('manage-audio-cache-btn'),
   cacheDialog: $('cache-dialog'),
-  cacheTabs: [$('cache-tab-audio'), $('cache-tab-translate')],
-  cachePanels: { audio: $('cache-panel-audio'), translate: $('cache-panel-translate') },
+  cacheTabs: [$('cache-tab-audio'), $('cache-tab-translate'), $('cache-tab-site'), $('cache-tab-english')],
+  cachePanels: {
+    audio: $('cache-panel-audio'),
+    translate: $('cache-panel-translate'),
+    site: $('cache-panel-site'),
+    english: $('cache-panel-english')
+  },
   cacheTabAudioCount: $('cache-tab-audio-count'),
   cacheTabTranslateCount: $('cache-tab-translate-count'),
+  cacheTabSiteCount: $('cache-tab-site-count'),
+  cacheTabEnglishCount: $('cache-tab-english-count'),
   cacheAudioVoiceFilter: $('cache-audio-voice-filter'),
+  cacheAudioSiteFilter: $('cache-audio-site-filter'),
   cacheAudioSearch: $('cache-audio-search'),
   cacheAudioSelectAll: $('cache-audio-select-all'),
   cacheAudioSummary: $('cache-audio-summary'),
   cacheAudioList: $('cache-audio-list'),
   cacheAudioEmpty: $('cache-audio-empty'),
   cacheTranslateLangFilter: $('cache-translate-lang-filter'),
+  cacheTranslateSiteFilter: $('cache-translate-site-filter'),
   cacheTranslateSearch: $('cache-translate-search'),
   cacheTranslateSelectAll: $('cache-translate-select-all'),
   cacheTranslateSummary: $('cache-translate-summary'),
   cacheTranslateList: $('cache-translate-list'),
   cacheTranslateEmpty: $('cache-translate-empty'),
+  cacheSiteTypeFilter: $('cache-site-type-filter'),
+  cacheSiteSearch: $('cache-site-search'),
+  cacheSiteSelectAll: $('cache-site-select-all'),
+  cacheSiteSummary: $('cache-site-summary'),
+  cacheSiteList: $('cache-site-list'),
+  cacheSiteEmpty: $('cache-site-empty'),
+  cacheEnglishSiteFilter: $('cache-english-site-filter'),
+  cacheEnglishSearch: $('cache-english-search'),
+  cacheEnglishSelectAll: $('cache-english-select-all'),
+  cacheEnglishSummary: $('cache-english-summary'),
+  cacheEnglishList: $('cache-english-list'),
+  cacheEnglishEmpty: $('cache-english-empty'),
   cacheClearAllBtn: $('cache-clear-all-btn'),
   cacheDeleteSelectedBtn: $('cache-delete-selected-btn'),
+  siteCacheInfo: $('site-cache-info'),
+  manageSiteCacheBtn: $('manage-site-cache-btn'),
   settingAutoRate: $('setting-auto-rate'),
   settingAutoPregen: $('setting-auto-pregen'),
   notionTokenInput: $('notion-token-input'),
@@ -215,6 +246,7 @@ const refs = {
   englishHistoryResetBtn: $('english-history-reset-btn'),
   englishAnalyzeBtn: $('english-analyze-btn'),
   englishAnalyzeLabel: $('english-analyze-label'),
+  englishReanalyzeBtn: $('english-reanalyze-btn'),
   englishCancelBtn: $('english-cancel-btn'),
   englishStatus: $('english-status'),
   englishResults: $('english-results'),
@@ -261,6 +293,8 @@ const state = {
   target: 'zh-CN',
   readSide: 'source',
   sourceLangFilter: null,
+  langFilterRemembered: false,
+  siteProfiles: {},
   voice: DEFAULT_VOICE_ZH,
   chunks: [],
   currentIndex: -1,
@@ -304,14 +338,24 @@ const state = {
     saved: false,
     source: { title: '', url: '', site: '' },
     resetArmed: false,
-    resetTimer: 0
+    resetTimer: 0,
+    analysisCache: null,
+    analysisCacheLoaded: false,
+    reused: false
   },
   cacheDialogTab: 'audio',
   cacheManager: {
     audio: [],
     translate: [],
-    selected: { audio: new Set(), translate: new Set() },
-    filters: { audioVoice: 'all', audioQuery: '', translateLang: 'all', translateQuery: '' },
+    site: [],
+    english: [],
+    selected: { audio: new Set(), translate: new Set(), site: new Set(), english: new Set() },
+    filters: {
+      audioVoice: 'all', audioSite: 'all', audioQuery: '',
+      translateLang: 'all', translateSite: 'all', translateQuery: '',
+      siteType: 'all', siteQuery: '',
+      englishSite: 'all', englishQuery: ''
+    },
     loading: false,
     busy: false,
     clearAllArmed: false,
@@ -436,22 +480,15 @@ function getSourceLangLabel(lang) {
 
 /** 逐段判断语言，供「同语言段提取」使用；没有 CJK 的段落归为英文，其余归为中文。 */
 function analyzeSourceLanguages(blocks) {
-  const info = {};
-  (blocks || []).forEach((block) => {
-    const lang = detectLang(block.text);
-    if (!info[lang]) info[lang] = { count: 0, chars: 0 };
-    info[lang].count += 1;
-    info[lang].chars += String(block.text || '').replace(/\s+/g, '').length;
-  });
-  return info;
+  return summarizeLanguages(blocks);
 }
 
 function initialSourceLangFilter(material) {
-  const info = analyzeSourceLanguages(material.blocks);
-  const languages = Object.keys(info).filter((lang) => info[lang].count > 0);
+  const summary = analyzeSourceLanguages(material.blocks);
+  const languages = ['zh', 'en'].filter((lang) => summary[lang] && summary[lang].count > 0);
   if (languages.length <= 1) return null;
-  if (info[material.lang] && info[material.lang].count > 0) return material.lang;
-  return info.zh && info.zh.count >= (info.en ? info.en.count : 0) ? 'zh' : 'en';
+  if (summary[material.lang] && summary[material.lang].count > 0) return material.lang;
+  return summary.zh.count >= summary.en.count ? 'zh' : 'en';
 }
 
 function getSourceLanguageInfo() {
@@ -540,6 +577,15 @@ function capBlocks(blocks) {
     list.push(block);
   }
   return { blocks: list, truncated };
+}
+
+/** 缓存归属的站点信息（粘贴素材不属于任何站点，返回空）。 */
+function cacheSiteMeta(material = state.material) {
+  if (!material || material.source === 'paste') return { site: '', url: '' };
+  return {
+    site: String(material.site || '').slice(0, 120),
+    url: String(material.url || '').slice(0, 400)
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -727,7 +773,7 @@ function updateMaterialHeader() {
 
   const urlText = m.url ? m.url.replace(/^https?:\/\//, '').replace(/^www\./, '') : '';
   const byline = [m.site || '本地素材', clip(urlText, 56)].filter(Boolean).join(' · ');
-  refs.materialByline.textContent = byline;
+  refs.materialByline.textContent = m.reused ? `${byline} · 已复用上次识别` : byline;
   refs.materialByline.hidden = !byline;
 
   if (m.truncated) {
@@ -761,7 +807,7 @@ function updateLanguageFilterUI() {
   const wrap = refs.langFilter;
   if (!wrap) return;
   const info = getSourceLanguageInfo();
-  const languages = Object.keys(info).filter((lang) => info[lang].count > 0);
+  const languages = ['zh', 'en'].filter((lang) => info[lang] && info[lang].count > 0);
   if (!state.material || languages.length <= 1) {
     wrap.hidden = true;
     refs.langFilterButtons.replaceChildren();
@@ -787,7 +833,10 @@ function updateLanguageFilterUI() {
   });
   refs.langFilterButtons.replaceChildren(fragment);
   if (refs.langFilterNote) {
-    refs.langFilterNote.textContent = `只朗读与翻译${getSourceLangLabel(state.sourceLangFilter)}，其他语言段不混读`;
+    const label = getSourceLangLabel(state.sourceLangFilter);
+    refs.langFilterNote.textContent = state.langFilterRemembered
+      ? `已沿用本站上次选择：${label} · 只朗读与翻译${label}`
+      : `只朗读与翻译${label}，其他语言段不混读`;
   }
 }
 
@@ -813,6 +862,8 @@ function switchSourceLangFilter(lang) {
   state.translation = null;
   state.readSide = 'source';
   state.sourceLangFilter = lang;
+  state.langFilterRemembered = true;
+  rememberSiteProfile({ filter: lang });
 
   if (state.settings.autoVoice) state.voice = voiceForSpeechLang(getSourceSpeechLang());
   if (state.settings.autoRateByLanguage) state.settings.rate = rateForSpeechLang(getSourceSpeechLang());
@@ -1163,7 +1214,10 @@ async function requestAudioFromBridge(text, voice, rate, key, persist) {
     throw new Error('语音服务返回了空音频，请重试。');
   }
   rememberAudioBlob(key, blob);
-  if (persist) persistAudioBlob(key, blob, { text, voice, rateToken: toEdgeRate(rate) });
+  if (persist) {
+    const { site, url } = cacheSiteMeta();
+    persistAudioBlob(key, blob, { text, voice, rateToken: toEdgeRate(rate), site, url });
+  }
   state.bridgeOk = true;
   setBridgeOnlineUI();
   return blob;
@@ -1292,7 +1346,8 @@ function requestPrefetchStart({ source = 'auto' } = {}) {
     bridgeUrl: state.settings.bridgeUrl,
     texts: currentPlan().texts,
     source,
-    tabId: state.material && typeof state.material.tabId === 'number' ? state.material.tabId : null
+    tabId: state.material && typeof state.material.tabId === 'number' ? state.material.tabId : null,
+    ...cacheSiteMeta(state.material)
   };
   return chrome.runtime.sendMessage({ type: 'VB_PREFETCH_START', payload })
     .then((result) => {
@@ -1493,6 +1548,21 @@ async function updateAudioCacheInfo() {
       : '尚无语音缓存。后台预朗诵会自动提前合成整篇，也可以在任何素材上手动点「预朗诵」。';
   } catch (error) {
     refs.audioCacheInfo.textContent = '当前环境无法读取语音缓存（IndexedDB 不可用）。';
+  }
+}
+
+async function updateSiteCacheInfo() {
+  if (!refs.siteCacheInfo) return;
+  try {
+    const [siteCache, englishCache] = await Promise.all([loadSiteCache(), loadEnglishAnalysisCache()]);
+    const siteCount = Object.keys((siteCache && siteCache.profiles) || {}).length;
+    const pageCount = Object.keys((siteCache && siteCache.materials) || {}).length;
+    const analysisCount = Object.keys((englishCache && englishCache.entries) || {}).length;
+    refs.siteCacheInfo.textContent = (siteCount || pageCount || analysisCount)
+      ? `已记住 ${siteCount} 个站点 · ${pageCount} 篇朗读稿 · ${analysisCount} 条 AI 分析（模型 / 水平等设置未变时直接复用）`
+      : '按站点记住语言识别、页面朗读稿与英语分析结果；设置未变时下次直接复用，不再重新生成。';
+  } catch (error) {
+    refs.siteCacheInfo.textContent = '按站点记住语言识别、页面朗读稿与英语分析结果';
   }
 }
 
@@ -2139,6 +2209,9 @@ const translationCache = {
       if (typeof meta.targetLabel === 'string' && meta.targetLabel) entry.targetLabel = meta.targetLabel;
       if (typeof meta.engine === 'string' && meta.engine) entry.engine = meta.engine;
       if (typeof meta.engineLabel === 'string' && meta.engineLabel) entry.engineLabel = meta.engineLabel;
+      // 站点归属：仅用于缓存管理里按站点查看 / 清理，不参与缓存键。
+      if (typeof meta.site === 'string' && meta.site) entry.site = meta.site.slice(0, 120);
+      if (typeof meta.url === 'string' && meta.url) entry.url = meta.url.slice(0, 400);
     }
     state.cache[key] = entry;
     scheduleCacheSave();
@@ -2207,6 +2280,7 @@ async function startTranslation({ force = false } = {}) {
       settings: snapshot,
       signal: controller.signal,
       cache: force ? null : translationCache,
+      ...cacheSiteMeta(materialRef),
       onProgress: (progress) => {
         if (runId !== state.translateRunId) return;
         state.translateProgress = progress;
@@ -2335,7 +2409,34 @@ function abortCurrentWork() {
   stopPlaybackEngine();
 }
 
-function setMaterial(material, { source, autoPlay = false } = {}) {
+/**
+ * 把当前页面的语言识别结果（主语言、中文/English 段统计、所选语言段）记到站点画像里，
+ * 同一网站下次打开时可直接复用（设置未变 / 识别版本一致时有效）。
+ */
+function rememberSiteProfile({ filter } = {}) {
+  const m = state.material;
+  if (!m || m.source !== 'page') return;
+  const host = normalizeHost(m.url);
+  if (!host) return;
+  const summary = m.langSummary || summarizeLanguages(m.blocks);
+  const nextFilter = filter === 'zh' || filter === 'en' ? filter : state.sourceLangFilter;
+  state.siteProfiles = upsertSiteProfile(state.siteProfiles, {
+    host,
+    name: m.site,
+    lang: m.lang,
+    summary,
+    filter: nextFilter
+  });
+  saveSiteProfiles(state.siteProfiles).catch(() => {});
+}
+
+function setMaterial(material, {
+  source,
+  autoPlay = false,
+  langFilter = undefined,
+  langFilterRemembered = false,
+  langSummary = null
+} = {}) {
   if (!material || !material.blocks.length) {
     toast('没有可朗读的内容。', 'error');
     return;
@@ -2343,10 +2444,13 @@ function setMaterial(material, { source, autoPlay = false } = {}) {
   abortCurrentWork();
   setFocusMode(false);
   state.material = material;
+  material.langSummary = langSummary || summarizeLanguages(material.blocks);
   state.translation = null;
   state.translateError = null;
   state.readSide = 'source';
-  state.sourceLangFilter = initialSourceLangFilter(material);
+  state.sourceLangFilter = langFilter === undefined ? initialSourceLangFilter(material) : langFilter;
+  state.langFilterRemembered = Boolean(langFilterRemembered);
+  rememberSiteProfile();
   const pinnedTarget = state.settings.targetLangPinned && state.settings.targetLang;
   state.target = pinnedTarget || autoTargetForSource(getSourceSpeechLang());
   state.emptyInfo = null;
@@ -2430,7 +2534,7 @@ function describeExtractError(error, tab) {
   return '没有读取到正文。可以试试选中文字后点「读选中」，或复制文字后点「粘贴」。';
 }
 
-async function extractFromActiveTab(preferSelection, preferredTabId = null) {
+async function resolveTabForExtract(preferredTabId = null) {
   let tab = null;
   if (preferredTabId !== null && preferredTabId !== undefined) {
     try {
@@ -2457,6 +2561,11 @@ async function extractFromActiveTab(preferSelection, preferredTabId = null) {
     error.tab = tab;
     throw error;
   }
+  return tab;
+}
+
+async function extractFromActiveTab(preferSelection, preferredTabId = null) {
+  const tab = await resolveTabForExtract(preferredTabId);
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content/extractor.js'] });
     const response = await chrome.tabs.sendMessage(tab.id, { type: 'VB_EXTRACT', preferSelection: Boolean(preferSelection) });
@@ -2480,7 +2589,13 @@ function updateExtractControls() {
   if (selectionLabel) selectionLabel.textContent = state.extractingSource === 'selection' && busy ? '读取中…' : '读选中';
 }
 
-async function loadPageMaterial({ autoPlay = false, fromEmpty = false, tabId = null, preferSelection = false } = {}) {
+async function loadPageMaterial({
+  autoPlay = false,
+  fromEmpty = false,
+  tabId = null,
+  preferSelection = false,
+  force = false
+} = {}) {
   if (state.extracting) return false;
   state.extracting = true;
   state.extractingSource = preferSelection ? 'selection' : 'page';
@@ -2492,33 +2607,108 @@ async function loadPageMaterial({ autoPlay = false, fromEmpty = false, tabId = n
   }
 
   try {
-    let { tab, response } = await extractFromActiveTab(preferSelection, tabId);
-    // 没有选区时，「有选中读选中、没选中读正文」自动回退到整页正文。
-    let usedSelection = preferSelection && Boolean(response && response.ok && response.source === 'selection');
-    if (preferSelection && response && !response.ok && response.code === 'NO_SELECTION') {
-      usedSelection = false;
-      state.extractingSource = 'page';
-      updateExtractControls();
-      ({ tab, response } = await extractFromActiveTab(false, tabId));
+    let material = null;
+    let tab = null;
+    let cached = null;
+
+    // 同一个页面在缓存有效期内直接复用上次的朗读稿（跳过正文提取与语言识别）。
+    // 手动点「提取本页 / 重新提取」会传 force: true，强制重新识别并更新缓存。
+    if (!preferSelection) {
+      tab = await resolveTabForExtract(tabId);
+      if (!force) {
+        const stored = await getSiteMaterial(tab.url).catch(() => null);
+        if (isMaterialReusable(stored)) cached = stored;
+      }
     }
-    if (!response || !response.ok) {
-      const error = new Error((response && response.message) || '没有识别到足够的正文内容');
-      error.userMessage = response && response.code === 'NO_SELECTION'
-        ? '请先在页面上选中一段文字，再点「读选中」；或者直接点「提取本页」。'
-        : (response && response.message) || '没有识别到足够的正文内容。可以选中文字后点「读选中」，或把文字粘贴进来。';
-      throw error;
+
+    if (cached) {
+      material = materialFromExtractor({
+        ok: true,
+        source: 'page',
+        title: cached.title,
+        url: cached.url,
+        site: cached.site,
+        blocks: cached.blocks,
+        truncated: cached.truncated
+      }, 'page', tab);
+      material.reused = true;
+      material.cachedAt = cached.savedAt;
+    } else {
+      let response = null;
+      ({ tab, response } = await extractFromActiveTab(preferSelection, tabId));
+      // 没有选区时，「有选中读选中、没选中读正文」自动回退到整页正文；
+      // 回退后若该页面有可复用的朗读稿缓存，同样直接复用。
+      let usedSelection = preferSelection && Boolean(response && response.ok && response.source === 'selection');
+      if (preferSelection && response && !response.ok && response.code === 'NO_SELECTION') {
+        usedSelection = false;
+        state.extractingSource = 'page';
+        updateExtractControls();
+        if (!force) {
+          const stored = await getSiteMaterial(tab.url).catch(() => null);
+          if (isMaterialReusable(stored)) cached = stored;
+        }
+        if (!cached) ({ tab, response } = await extractFromActiveTab(false, tabId));
+      }
+      if (cached) {
+        material = materialFromExtractor({
+          ok: true,
+          source: 'page',
+          title: cached.title,
+          url: cached.url,
+          site: cached.site,
+          blocks: cached.blocks,
+          truncated: cached.truncated
+        }, 'page', tab);
+        material.reused = true;
+        material.cachedAt = cached.savedAt;
+      } else {
+        if (!response || !response.ok) {
+          const error = new Error((response && response.message) || '没有识别到足够的正文内容');
+          error.userMessage = response && response.code === 'NO_SELECTION'
+            ? '请先在页面上选中一段文字，再点「读选中」；或者直接点「提取本页」。'
+            : (response && response.message) || '没有识别到足够的正文内容。可以选中文字后点「读选中」，或把文字粘贴进来。';
+          throw error;
+        }
+        const source = usedSelection ? 'selection' : 'page';
+        material = materialFromExtractor(response, source, tab);
+        if (source === 'page') {
+          const entry = buildMaterialCacheEntry({
+            url: material.url,
+            site: material.site,
+            title: material.title,
+            blocks: material.blocks,
+            truncated: material.truncated
+          });
+          if (entry) await putSiteMaterial(entry).catch(() => {});
+        }
+      }
     }
-    const source = usedSelection ? 'selection' : 'page';
-    const material = materialFromExtractor(response, source, tab);
+
     if (!material.blocks.length) {
       const error = new Error('提取结果为空');
       error.userMessage = '没有识别到正文。可以选中文字后点「读选中」，或把文字粘贴进来。';
       throw error;
     }
+
+    // 站点语言识别：同一站点曾记住语言段且本页仍有该语言段时直接沿用。
+    const summary = summarizeLanguages(material.blocks);
+    const host = normalizeHost(material.url);
+    const profile = host ? state.siteProfiles[host] || null : null;
+    const resolved = resolveSiteFilter(summary, profile, { preferredLang: material.lang });
+
     state.extracting = false;
     state.extractingSource = null;
     updateExtractControls();
-    setMaterial(material, { source, autoPlay });
+    setMaterial(material, {
+      source: material.source === 'selection' ? 'selection' : 'page',
+      autoPlay,
+      langFilter: resolved.filter,
+      langFilterRemembered: resolved.remembered,
+      langSummary: summary
+    });
+    if (material.reused) {
+      toast(`已复用上次识别结果（${material.site || host || '当前页面'}）`, 'info');
+    }
     return true;
   } catch (error) {
     state.extracting = false;
@@ -2945,6 +3135,7 @@ function fillSettingsForm() {
   refs.settingAutoReadTranslation.checked = s.autoReadTranslation;
   updateCacheInfo();
   updateAudioCacheInfo();
+  updateSiteCacheInfo();
   updateCatalogInfo();
 }
 
@@ -3848,10 +4039,46 @@ function collectTranslationCacheEntries() {
       target: entry.target || '',
       targetLabel: entry.targetLabel || '',
       engineLabel: engine,
+      site: entry.site || '',
+      url: entry.url || '',
       savedAt: entry.t || 0
     });
   });
   return list.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+}
+
+const CACHE_KIND_KEYS = ['audio', 'translate', 'site', 'english'];
+const SITE_FILTER_NONE = '__none__';
+
+function siteFilterValue(site) {
+  return site ? String(site) : SITE_FILTER_NONE;
+}
+
+function matchesSiteFilter(filter, site) {
+  if (filter === 'all') return true;
+  return siteFilterValue(site) === filter;
+}
+
+function buildSiteFilterOptions(entries, totalCount) {
+  const counts = new Map();
+  (Array.isArray(entries) ? entries : []).forEach((entry) => {
+    const value = siteFilterValue(entry.site);
+    counts.set(value, (counts.get(value) || 0) + 1);
+  });
+  const options = [{ value: 'all', label: `全部站点（${totalCount}）` }];
+  Array.from(counts.entries())
+    .sort((a, b) => {
+      if (a[0] === SITE_FILTER_NONE) return 1;
+      if (b[0] === SITE_FILTER_NONE) return -1;
+      return a[0].localeCompare(b[0], 'zh-CN');
+    })
+    .forEach(([value, count]) => {
+      options.push({
+        value,
+        label: value === SITE_FILTER_NONE ? `未标注站点（${count}）` : `${value}（${count}）`
+      });
+    });
+  return options;
 }
 
 function filteredAudioCacheEntries() {
@@ -3859,8 +4086,9 @@ function filteredAudioCacheEntries() {
   const query = filters.audioQuery.trim().toLowerCase();
   return state.cacheManager.audio.filter((entry) => {
     if (filters.audioVoice !== 'all' && entry.voice !== filters.audioVoice) return false;
+    if (!matchesSiteFilter(filters.audioSite, entry.site)) return false;
     if (!query) return true;
-    return `${entry.text || ''} ${entry.voice || ''} ${cacheVoiceName(entry.voice)}`.toLowerCase().includes(query);
+    return `${entry.text || ''} ${entry.voice || ''} ${cacheVoiceName(entry.voice)} ${entry.site || ''}`.toLowerCase().includes(query);
   });
 }
 
@@ -3869,9 +4097,41 @@ function filteredTranslateCacheEntries() {
   const query = filters.translateQuery.trim().toLowerCase();
   return state.cacheManager.translate.filter((entry) => {
     if (filters.translateLang !== 'all' && (entry.target || 'unknown') !== filters.translateLang) return false;
+    if (!matchesSiteFilter(filters.translateSite, entry.site)) return false;
     if (!query) return true;
-    return `${entry.translation || ''} ${entry.source || ''} ${entry.engineLabel || ''} ${cacheTargetLabel(entry)}`.toLowerCase().includes(query);
+    return `${entry.translation || ''} ${entry.source || ''} ${entry.engineLabel || ''} ${cacheTargetLabel(entry)} ${entry.site || ''}`.toLowerCase().includes(query);
   });
+}
+
+function filteredSiteCacheEntries() {
+  const filters = state.cacheManager.filters;
+  const query = filters.siteQuery.trim().toLowerCase();
+  return state.cacheManager.site.filter((entry) => {
+    if (filters.siteType !== 'all' && entry.kind !== filters.siteType) return false;
+    if (!query) return true;
+    const haystack = entry.kind === 'profile'
+      ? `${entry.host || ''} ${entry.name || ''} ${siteLangLabel(entry.lang)} ${segmentLabel(entry.filter)}`
+      : `${entry.host || ''} ${entry.site || ''} ${entry.title || ''} ${entry.url || ''}`;
+    return haystack.toLowerCase().includes(query);
+  });
+}
+
+function filteredEnglishCacheEntries() {
+  const filters = state.cacheManager.filters;
+  const query = filters.englishQuery.trim().toLowerCase();
+  return state.cacheManager.english.filter((entry) => {
+    const site = entry.source ? entry.source.site || '' : '';
+    if (!matchesSiteFilter(filters.englishSite, site)) return false;
+    if (!query) return true;
+    return `${entry.textPreview || ''} ${entry.model || ''} ${entry.level || ''} ${site} ${(entry.source && entry.source.title) || ''}`.toLowerCase().includes(query);
+  });
+}
+
+function filteredCacheEntriesFor(kind) {
+  if (kind === 'translate') return filteredTranslateCacheEntries();
+  if (kind === 'site') return filteredSiteCacheEntries();
+  if (kind === 'english') return filteredEnglishCacheEntries();
+  return filteredAudioCacheEntries();
 }
 
 function setCacheSelectOptions(select, options, selectedValue) {
@@ -3900,6 +4160,10 @@ function updateCacheFilterOptions() {
   if (!voiceOptions.some((option) => option.value === cm.filters.audioVoice)) cm.filters.audioVoice = 'all';
   setCacheSelectOptions(refs.cacheAudioVoiceFilter, voiceOptions, cm.filters.audioVoice);
 
+  const audioSiteOptions = buildSiteFilterOptions(cm.audio, cm.audio.length);
+  if (!audioSiteOptions.some((option) => option.value === cm.filters.audioSite)) cm.filters.audioSite = 'all';
+  setCacheSelectOptions(refs.cacheAudioSiteFilter, audioSiteOptions, cm.filters.audioSite);
+
   const langMap = new Map();
   cm.translate.forEach((entry) => {
     const value = entry.target || 'unknown';
@@ -3911,6 +4175,27 @@ function updateCacheFilterOptions() {
     .concat(Array.from(langMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN')));
   if (!langOptions.some((option) => option.value === cm.filters.translateLang)) cm.filters.translateLang = 'all';
   setCacheSelectOptions(refs.cacheTranslateLangFilter, langOptions, cm.filters.translateLang);
+
+  const translateSiteOptions = buildSiteFilterOptions(cm.translate, cm.translate.length);
+  if (!translateSiteOptions.some((option) => option.value === cm.filters.translateSite)) cm.filters.translateSite = 'all';
+  setCacheSelectOptions(refs.cacheTranslateSiteFilter, translateSiteOptions, cm.filters.translateSite);
+
+  const profileCount = cm.site.filter((entry) => entry.kind === 'profile').length;
+  const materialCount = cm.site.filter((entry) => entry.kind === 'material').length;
+  const siteTypeOptions = [
+    { value: 'all', label: `全部类型（${cm.site.length}）` },
+    { value: 'profile', label: `站点语言识别（${profileCount}）` },
+    { value: 'material', label: `页面朗读稿（${materialCount}）` }
+  ];
+  if (!siteTypeOptions.some((option) => option.value === cm.filters.siteType)) cm.filters.siteType = 'all';
+  setCacheSelectOptions(refs.cacheSiteTypeFilter, siteTypeOptions, cm.filters.siteType);
+
+  const englishSiteOptions = buildSiteFilterOptions(
+    cm.english.map((entry) => ({ site: entry.source ? entry.source.site || '' : '' })),
+    cm.english.length
+  );
+  if (!englishSiteOptions.some((option) => option.value === cm.filters.englishSite)) cm.filters.englishSite = 'all';
+  setCacheSelectOptions(refs.cacheEnglishSiteFilter, englishSiteOptions, cm.filters.englishSite);
 }
 
 function createMetaSpan(text) {
@@ -3936,32 +4221,81 @@ function createCacheRow(kind, entry) {
   main.className = 'cache-row-main';
   const preview = document.createElement('span');
   preview.className = 'cache-preview';
-
   const meta = document.createElement('span');
   meta.className = 'cache-meta';
+  const appendTag = (text) => {
+    const tag = document.createElement('span');
+    tag.className = 'cache-tag';
+    tag.textContent = text;
+    meta.append(tag);
+  };
+  const appendSource = (text) => {
+    const source = document.createElement('span');
+    source.className = 'cache-source';
+    source.textContent = text;
+    main.append(source);
+  };
 
   if (kind === 'audio') {
     preview.textContent = entry.text ? clip(entry.text, 110) : '（旧缓存，无文本预览）';
     checkbox.setAttribute('aria-label', `选择语音缓存：${entry.text ? entry.text.slice(0, 40) : '无文本预览'}`);
-    const tag = document.createElement('span');
-    tag.className = 'cache-tag';
-    tag.textContent = cacheVoiceName(entry.voice);
-    meta.append(tag, createMetaSpan(cacheRateLabel(entry.rateToken)), createMetaSpan(formatCacheBytes(entry.bytes)), createMetaSpan(formatCacheTime(entry.savedAt)));
+    appendTag(cacheVoiceName(entry.voice));
+    meta.append(
+      createMetaSpan(`站点：${entry.site || '未标注'}`),
+      createMetaSpan(cacheRateLabel(entry.rateToken)),
+      createMetaSpan(formatCacheBytes(entry.bytes)),
+      createMetaSpan(formatCacheTime(entry.savedAt))
+    );
     main.append(preview, meta);
-  } else {
+  } else if (kind === 'translate') {
     preview.textContent = clip(entry.translation, 110);
     checkbox.setAttribute('aria-label', `选择翻译缓存：${entry.translation.slice(0, 40)}`);
-    const tag = document.createElement('span');
-    tag.className = 'cache-tag';
-    tag.textContent = cacheTargetLabel(entry);
-    meta.append(tag, createMetaSpan(entry.engineLabel), createMetaSpan(formatCacheTime(entry.savedAt)));
+    appendTag(cacheTargetLabel(entry));
+    meta.append(
+      createMetaSpan(`站点：${entry.site || '未标注'}`),
+      createMetaSpan(entry.engineLabel),
+      createMetaSpan(formatCacheTime(entry.savedAt))
+    );
     main.append(preview);
-    if (entry.source) {
-      const source = document.createElement('span');
-      source.className = 'cache-source';
-      source.textContent = `原文：${clip(entry.source, 96)}`;
-      main.append(source);
+    if (entry.source) appendSource(`原文：${clip(entry.source, 96)}`);
+    main.append(meta);
+  } else if (kind === 'site') {
+    if (entry.kind === 'profile') {
+      preview.textContent = `站点识别 · ${entry.host}`;
+      checkbox.setAttribute('aria-label', `选择站点识别缓存：${entry.host}`);
+      appendTag(`主语言 ${siteLangLabel(entry.lang)}`);
+      meta.append(
+        createMetaSpan(`中文段 ${entry.summary.zh.count} / English 段 ${entry.summary.en.count}`),
+        createMetaSpan(`记住的语言段：${entry.filter ? segmentLabel(entry.filter) : '自动'}`),
+        createMetaSpan(`更新于 ${formatCacheTime(entry.updatedAt)}`)
+      );
+      main.append(preview);
+      if (entry.name) appendSource(`站点名：${entry.name}`);
+      main.append(meta);
+    } else {
+      preview.textContent = entry.title || '（未命名页面）';
+      checkbox.setAttribute('aria-label', `选择页面朗读稿缓存：${entry.title || entry.url}`);
+      appendTag('页面朗读稿');
+      meta.append(
+        createMetaSpan(`站点：${entry.host || entry.site || '未知'}`),
+        createMetaSpan(`${Number(entry.blockCount) || 0} 段 · ${formatCount(entry.chars)} 字`),
+        createMetaSpan(`缓存于 ${formatCacheTime(entry.savedAt)}`)
+      );
+      main.append(preview);
+      if (entry.url) appendSource(clip(entry.url, 110));
+      main.append(meta);
     }
+  } else {
+    preview.textContent = clip(entry.textPreview || '（无文本预览）', 110);
+    checkbox.setAttribute('aria-label', `选择 AI 分析缓存：${(entry.textPreview || '').slice(0, 40)}`);
+    appendTag(`CEFR ${entry.level}`);
+    meta.append(
+      createMetaSpan(`站点：${entry.source && entry.source.site ? entry.source.site : '未标注'}`),
+      createMetaSpan(entry.model || '未知模型'),
+      createMetaSpan(`生成于 ${formatCacheTime(entry.savedAt)}`)
+    );
+    main.append(preview);
+    if (entry.source && entry.source.title) appendSource(`来源：${clip(entry.source.title, 96)}`);
     main.append(meta);
   }
 
@@ -3969,38 +4303,47 @@ function createCacheRow(kind, entry) {
   return row;
 }
 
+function cacheSummaryTextFor(kind) {
+  const cm = state.cacheManager;
+  const list = filteredCacheEntriesFor(kind);
+  const total = cm[kind].length;
+  if (kind === 'audio') {
+    const bytes = list.reduce((sum, entry) => sum + (Number(entry.bytes) || 0), 0);
+    return list.length === total
+      ? `${list.length} 条 · ${formatCacheBytes(bytes)}`
+      : `${list.length} / ${total} 条 · ${formatCacheBytes(bytes)}（已筛选）`;
+  }
+  if (kind === 'site') {
+    const profiles = list.filter((entry) => entry.kind === 'profile').length;
+    const materials = list.length - profiles;
+    const base = `${profiles} 个站点 · ${materials} 篇朗读稿`;
+    return list.length === total ? base : `${base}（筛选 ${list.length} / ${total}）`;
+  }
+  return list.length === total ? `${list.length} 条` : `${list.length} / ${total} 条（已筛选）`;
+}
+
 function updateCacheManagerControls() {
   const cm = state.cacheManager;
   if (!refs.cacheDialog) return;
-  const audioList = filteredAudioCacheEntries();
-  const translateList = filteredTranslateCacheEntries();
 
-  const syncSelectAll = (kind, list, el) => {
-    if (!el) return;
-    const selected = cm.selected[kind];
-    const inView = list.filter((entry) => selected.has(entry.key)).length;
-    el.disabled = list.length === 0 || cm.busy;
-    el.checked = list.length > 0 && inView === list.length;
-    el.indeterminate = inView > 0 && inView < list.length;
-  };
-  syncSelectAll('audio', audioList, refs.cacheAudioSelectAll);
-  syncSelectAll('translate', translateList, refs.cacheTranslateSelectAll);
-
-  if (refs.cacheAudioSummary) {
-    const bytes = audioList.reduce((sum, entry) => sum + (Number(entry.bytes) || 0), 0);
-    refs.cacheAudioSummary.textContent = audioList.length === cm.audio.length
-      ? `${audioList.length} 条 · ${formatCacheBytes(bytes)}`
-      : `${audioList.length} / ${cm.audio.length} 条 · ${formatCacheBytes(bytes)}（已筛选）`;
-  }
-  if (refs.cacheTranslateSummary) {
-    refs.cacheTranslateSummary.textContent = translateList.length === cm.translate.length
-      ? `${translateList.length} 条`
-      : `${translateList.length} / ${cm.translate.length} 条（已筛选）`;
-  }
+  CACHE_KIND_KEYS.forEach((kind) => {
+    const cap = kind[0].toUpperCase() + kind.slice(1);
+    const list = filteredCacheEntriesFor(kind);
+    const selectAll = refs[`cache${cap}SelectAll`];
+    const summary = refs[`cache${cap}Summary`];
+    if (selectAll) {
+      const selected = cm.selected[kind];
+      const inView = list.filter((entry) => selected.has(entry.key)).length;
+      selectAll.disabled = list.length === 0 || cm.busy;
+      selectAll.checked = list.length > 0 && inView === list.length;
+      selectAll.indeterminate = inView > 0 && inView < list.length;
+    }
+    if (summary) summary.textContent = cacheSummaryTextFor(kind);
+  });
 
   const kind = state.cacheDialogTab;
   const selectedCount = cm.selected[kind].size;
-  const total = kind === 'audio' ? cm.audio.length : cm.translate.length;
+  const total = cm[kind].length;
   if (refs.cacheDeleteSelectedBtn) {
     refs.cacheDeleteSelectedBtn.disabled = selectedCount === 0 || cm.busy;
     refs.cacheDeleteSelectedBtn.textContent = cm.busy ? '正在删除…' : `删除所选 (${selectedCount})`;
@@ -4012,44 +4355,48 @@ function updateCacheManagerControls() {
   }
 }
 
+const CACHE_EMPTY_TEXT = {
+  audio: ['没有符合当前筛选条件的语音缓存。', '还没有语音缓存。播放或后台预朗诵后，合成的语音会出现在这里。'],
+  translate: ['没有符合当前筛选条件的翻译缓存。', '还没有翻译缓存。翻译完成的段落会缓存在这里，重复翻译不再请求引擎。'],
+  site: ['没有符合当前筛选条件的站点识别缓存。', '还没有站点识别缓存。提取网页并切换语言段后，结果会按站点记住，下次打开同一站点直接复用。'],
+  english: ['没有符合当前筛选条件的 AI 分析缓存。', '还没有 AI 分析缓存。用「英语词卡」分析英文段落后，只要模型、目标水平与提示词不变，下次会直接复用结果。']
+};
+
 function renderCacheManager() {
   if (!refs.cacheDialog) return;
   const cm = state.cacheManager;
   if (refs.cacheTabAudioCount) refs.cacheTabAudioCount.textContent = String(cm.audio.length);
   if (refs.cacheTabTranslateCount) refs.cacheTabTranslateCount.textContent = String(cm.translate.length);
+  if (refs.cacheTabSiteCount) refs.cacheTabSiteCount.textContent = String(cm.site.length);
+  if (refs.cacheTabEnglishCount) refs.cacheTabEnglishCount.textContent = String(cm.english.length);
 
   refs.cacheTabs.forEach((tab) => {
-    const isAudio = tab && tab.id === 'cache-tab-audio';
-    const active = isAudio ? state.cacheDialogTab === 'audio' : state.cacheDialogTab === 'translate';
     if (!tab) return;
+    const tabKind = tab.dataset.cacheTab || (tab.id === 'cache-tab-translate' ? 'translate' : 'audio');
+    const active = state.cacheDialogTab === tabKind;
     tab.setAttribute('aria-selected', active ? 'true' : 'false');
     tab.tabIndex = active ? 0 : -1;
   });
-  if (refs.cachePanels.audio) refs.cachePanels.audio.hidden = state.cacheDialogTab !== 'audio';
-  if (refs.cachePanels.translate) refs.cachePanels.translate.hidden = state.cacheDialogTab !== 'translate';
+  CACHE_KIND_KEYS.forEach((kind) => {
+    if (refs.cachePanels[kind]) refs.cachePanels[kind].hidden = state.cacheDialogTab !== kind;
+  });
 
   updateCacheFilterOptions();
 
-  const audioList = filteredAudioCacheEntries();
-  const translateList = filteredTranslateCacheEntries();
-
-  const audioFragment = document.createDocumentFragment();
-  audioList.forEach((entry) => audioFragment.append(createCacheRow('audio', entry)));
-  refs.cacheAudioList.replaceChildren(audioFragment);
-  refs.cacheAudioList.hidden = audioList.length === 0;
-  refs.cacheAudioEmpty.hidden = audioList.length > 0;
-  refs.cacheAudioEmpty.textContent = cm.audio.length
-    ? '没有符合当前筛选条件的语音缓存。'
-    : '还没有语音缓存。播放或后台预朗诵后，合成的语音会出现在这里。';
-
-  const translateFragment = document.createDocumentFragment();
-  translateList.forEach((entry) => translateFragment.append(createCacheRow('translate', entry)));
-  refs.cacheTranslateList.replaceChildren(translateFragment);
-  refs.cacheTranslateList.hidden = translateList.length === 0;
-  refs.cacheTranslateEmpty.hidden = translateList.length > 0;
-  refs.cacheTranslateEmpty.textContent = cm.translate.length
-    ? '没有符合当前筛选条件的翻译缓存。'
-    : '还没有翻译缓存。翻译完成的段落会缓存在这里，重复翻译不再请求引擎。';
+  CACHE_KIND_KEYS.forEach((kind) => {
+    const cap = kind[0].toUpperCase() + kind.slice(1);
+    const listEl = refs[`cache${cap}List`];
+    const emptyEl = refs[`cache${cap}Empty`];
+    if (!listEl || !emptyEl) return;
+    const list = filteredCacheEntriesFor(kind);
+    const fragment = document.createDocumentFragment();
+    list.forEach((entry) => fragment.append(createCacheRow(kind, entry)));
+    listEl.replaceChildren(fragment);
+    listEl.hidden = list.length === 0;
+    emptyEl.hidden = list.length > 0;
+    const [filteredText, emptyText] = CACHE_EMPTY_TEXT[kind];
+    emptyEl.textContent = cm[kind].length ? filteredText : emptyText;
+  });
 
   updateCacheManagerControls();
 }
@@ -4064,16 +4411,35 @@ async function refreshCacheManager() {
   } catch (error) {
     audioEntries = [];
   }
+  let siteCache = { profiles: {}, materials: {} };
+  try {
+    siteCache = await loadSiteCache();
+  } catch (error) {
+    siteCache = { profiles: {}, materials: {} };
+  }
+  let englishCache = { version: 1, entries: {} };
+  try {
+    englishCache = await loadEnglishAnalysisCache();
+  } catch (error) {
+    englishCache = { version: 1, entries: {} };
+  }
   if (token !== cm.refreshToken) return;
   cm.audio = audioEntries
     .map((entry) => ({ ...entry }))
     .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
   cm.translate = collectTranslationCacheEntries();
+  state.siteProfiles = siteCache.profiles || {};
+  cm.site = listSiteCacheEntries(siteCache.profiles, siteCache.materials);
+  state.english.analysisCache = englishCache;
+  state.english.analysisCacheLoaded = true;
+  cm.english = Object.values(englishCache.entries || {}).map((entry) => ({ ...entry }));
 
-  const audioKeys = new Set(cm.audio.map((entry) => entry.key));
-  const translateKeys = new Set(cm.translate.map((entry) => entry.key));
-  Array.from(cm.selected.audio).forEach((key) => { if (!audioKeys.has(key)) cm.selected.audio.delete(key); });
-  Array.from(cm.selected.translate).forEach((key) => { if (!translateKeys.has(key)) cm.selected.translate.delete(key); });
+  CACHE_KIND_KEYS.forEach((kind) => {
+    const keys = new Set(cm[kind].map((entry) => entry.key));
+    Array.from(cm.selected[kind]).forEach((key) => {
+      if (!keys.has(key)) cm.selected[kind].delete(key);
+    });
+  });
 
   if (refs.cacheDialog && refs.cacheDialog.open) renderCacheManager();
 }
@@ -4090,32 +4456,41 @@ function resetCacheManagerClearArm() {
 function openCacheManager(tab = 'audio') {
   if (!refs.cacheDialog) return;
   const cm = state.cacheManager;
-  state.cacheDialogTab = tab === 'translate' ? 'translate' : 'audio';
-  cm.selected.audio.clear();
-  cm.selected.translate.clear();
+  state.cacheDialogTab = CACHE_KIND_KEYS.includes(tab) ? tab : 'audio';
+  CACHE_KIND_KEYS.forEach((kind) => cm.selected[kind].clear());
   cm.busy = false;
   cm.clearAllArmed = false;
   clearTimeout(cm.clearAllTimer);
   cm.clearAllTimer = 0;
-  cm.filters = { audioVoice: 'all', audioQuery: '', translateLang: 'all', translateQuery: '' };
-  if (refs.cacheAudioSearch) refs.cacheAudioSearch.value = '';
-  if (refs.cacheTranslateSearch) refs.cacheTranslateSearch.value = '';
-  if (refs.cacheAudioVoiceFilter) refs.cacheAudioVoiceFilter.dataset.optionsSig = '';
-  if (refs.cacheTranslateLangFilter) refs.cacheTranslateLangFilter.dataset.optionsSig = '';
-  refs.cacheAudioSummary.textContent = '正在读取…';
-  refs.cacheTranslateSummary.textContent = '正在读取…';
+  cm.filters = {
+    audioVoice: 'all', audioSite: 'all', audioQuery: '',
+    translateLang: 'all', translateSite: 'all', translateQuery: '',
+    siteType: 'all', siteQuery: '',
+    englishSite: 'all', englishQuery: ''
+  };
+  ['cacheAudioSearch', 'cacheTranslateSearch', 'cacheSiteSearch', 'cacheEnglishSearch'].forEach((key) => {
+    if (refs[key]) refs[key].value = '';
+  });
+  ['cacheAudioVoiceFilter', 'cacheAudioSiteFilter', 'cacheTranslateLangFilter', 'cacheTranslateSiteFilter',
+    'cacheSiteTypeFilter', 'cacheEnglishSiteFilter'].forEach((key) => {
+    if (refs[key]) refs[key].dataset.optionsSig = '';
+  });
+  CACHE_KIND_KEYS.forEach((kind) => {
+    const cap = kind[0].toUpperCase() + kind.slice(1);
+    if (refs[`cache${cap}Summary`]) refs[`cache${cap}Summary`].textContent = '正在读取…';
+  });
   if (!refs.cacheDialog.open) refs.cacheDialog.showModal();
   refreshCacheManager();
 }
 
 function switchCacheManagerTab(tab, { focus = false } = {}) {
-  const next = tab === 'translate' ? 'translate' : 'audio';
+  const next = CACHE_KIND_KEYS.includes(tab) ? tab : 'audio';
   if (state.cacheDialogTab === next) return;
   state.cacheDialogTab = next;
   resetCacheManagerClearArm();
   renderCacheManager();
   if (focus) {
-    const target = refs.cacheTabs.find((item) => item && item.id === (next === 'translate' ? 'cache-tab-translate' : 'cache-tab-audio'));
+    const target = refs.cacheTabs.find((item) => item && (item.dataset.cacheTab || (item.id === 'cache-tab-translate' ? 'translate' : 'audio')) === next);
     if (target) target.focus();
   }
 }
@@ -4123,7 +4498,7 @@ function switchCacheManagerTab(tab, { focus = false } = {}) {
 function onCacheListChange(event) {
   const input = event.target instanceof HTMLInputElement ? event.target : null;
   if (!input || input.type !== 'checkbox' || !input.dataset.cacheKey) return;
-  const kind = input.dataset.cacheKind === 'translate' ? 'translate' : 'audio';
+  const kind = CACHE_KIND_KEYS.includes(input.dataset.cacheKind) ? input.dataset.cacheKind : 'audio';
   const selected = state.cacheManager.selected[kind];
   if (input.checked) selected.add(input.dataset.cacheKey);
   else selected.delete(input.dataset.cacheKey);
@@ -4133,7 +4508,7 @@ function onCacheListChange(event) {
 }
 
 function toggleCacheSelectAll(kind, checked) {
-  const list = kind === 'audio' ? filteredAudioCacheEntries() : filteredTranslateCacheEntries();
+  const list = filteredCacheEntriesFor(kind);
   const selected = state.cacheManager.selected[kind];
   list.forEach((entry) => {
     if (checked) selected.add(entry.key);
@@ -4154,6 +4529,8 @@ async function deleteSelectedCacheEntries() {
   cm.clearAllTimer = 0;
   updateCacheManagerControls();
   try {
+    let toastText = '';
+    let toastTone = 'success';
     if (kind === 'audio') {
       // 先暂停后台预朗诵，避免刚删掉的段落又被任务重新合成回来。
       stopBackgroundPrefetch({ silent: true });
@@ -4167,16 +4544,34 @@ async function deleteSelectedCacheEntries() {
       chrome.runtime.sendMessage({ type: 'VB_AUDIO_CACHE_CLEARED', keys }).catch(() => {});
       updatePreReadUI();
       updateAudioCacheInfo();
-    } else {
+      toastText = `已删除 ${keys.length} 条语音缓存`;
+    } else if (kind === 'translate') {
       keys.forEach((key) => {
         delete state.cache[key];
       });
       state.cache = await saveTranslationCache(state.cache);
       updateCacheInfo();
+      toastText = `已删除 ${keys.length} 条翻译缓存`;
+    } else if (kind === 'site') {
+      const result = await removeSiteCacheEntries(keys);
+      state.siteProfiles = result.profiles;
+      const removed = result.removedProfiles + result.removedMaterials;
+      toastText = removed
+        ? `已清除站点识别缓存：${result.removedProfiles} 个站点、${result.removedMaterials} 篇朗读稿`
+        : '对应的站点识别缓存已经不存在';
+      toastTone = removed ? 'success' : 'info';
+      updateSiteCacheInfo();
+    } else {
+      const cache = await deleteEnglishAnalysisCacheEntries(keys);
+      state.english.analysisCache = cache;
+      state.english.analysisCacheLoaded = true;
+      updateEnglishControls();
+      updateSiteCacheInfo();
+      toastText = `已删除 ${keys.length} 条 AI 分析缓存`;
     }
     selected.clear();
     await refreshCacheManager();
-    toast(kind === 'audio' ? `已删除 ${keys.length} 条语音缓存` : `已删除 ${keys.length} 条翻译缓存`, 'success');
+    toast(toastText, toastTone);
   } catch (error) {
     toast('删除缓存失败，请重试', 'error');
   } finally {
@@ -4189,7 +4584,7 @@ function onCacheClearAllClick() {
   const cm = state.cacheManager;
   if (cm.busy) return;
   const kind = state.cacheDialogTab;
-  const total = kind === 'audio' ? cm.audio.length : cm.translate.length;
+  const total = cm[kind].length;
   if (!total) return;
   if (!cm.clearAllArmed) {
     cm.clearAllArmed = true;
@@ -4206,8 +4601,7 @@ function onCacheClearAllClick() {
   cm.clearAllTimer = 0;
   const selected = cm.selected[kind];
   selected.clear();
-  const list = kind === 'audio' ? cm.audio : cm.translate;
-  list.forEach((entry) => selected.add(entry.key));
+  cm[kind].forEach((entry) => selected.add(entry.key));
   deleteSelectedCacheEntries();
 }
 
@@ -4242,6 +4636,38 @@ function updateEnglishHistoryInfo() {
     return;
   }
   refs.englishHistoryInfo.textContent = historyStatsText(ensureEnglishHistory());
+}
+
+// 英语 AI 分析缓存：同文本 + 同设置（模型 / 接口 / 水平 / 提示词版本）直接复用上次结果。
+async function ensureEnglishAnalysisCache() {
+  const e = state.english;
+  if (e.analysisCacheLoaded && e.analysisCache) return e.analysisCache;
+  let cache = { version: 1, entries: {} };
+  try {
+    cache = await loadEnglishAnalysisCache();
+  } catch (error) {
+    cache = { version: 1, entries: {} };
+  }
+  e.analysisCache = cache;
+  e.analysisCacheLoaded = true;
+  return cache;
+}
+
+function currentEnglishAnalysisKey() {
+  const text = refs.englishText ? refs.englishText.value.trim() : '';
+  if (!text || !/[A-Za-z]{2,}/.test(text)) return '';
+  const level = (refs.englishLevel && refs.englishLevel.value) || 'B1';
+  return englishAnalysisCacheKey({ text, settings: state.settings, level });
+}
+
+function findCachedEnglishAnalysis() {
+  const key = currentEnglishAnalysisKey();
+  const cache = state.english.analysisCache;
+  if (!key || !cache || !cache.entries) return null;
+  const entry = cache.entries[key];
+  if (!entry) return null;
+  if (Date.now() - (Number(entry.savedAt) || 0) >= ENGLISH_ANALYSIS_TTL_MS) return null;
+  return entry;
 }
 
 function updateEnglishTextCount() {
@@ -4297,9 +4723,13 @@ function showEnglishResult(tone, text, url = null) {
 function refreshEnglishNotionNotice() {
   if (!refs.englishResults || refs.englishResults.hidden) return;
   if (state.english.analyzing || state.english.saving) return;
+  const current = refs.englishStatus && !refs.englishStatus.hidden ? refs.englishStatus.textContent : '';
   if (!notionVocabConfigured()) {
-    showEnglishStatus('warn', '已生成词卡；保存前请点「Notion 设置」或到「设置 → Notion」填写 / 新建「声译词卡」数据库。');
-  } else if (refs.englishStatus && refs.englishStatus.textContent.includes('声译词卡')) {
+    // 不覆盖「已复用 / 已重新分析」等更重要的状态提示。
+    if (!current || current.includes('声译词卡')) {
+      showEnglishStatus('warn', '已生成词卡；保存前请点「Notion 设置」或到「设置 → Notion」填写 / 新建「声译词卡」数据库。');
+    }
+  } else if (current.includes('声译词卡')) {
     showEnglishStatus(null);
   }
 }
@@ -4313,6 +4743,13 @@ function updateEnglishControls() {
   const selected = items.filter((item) => item.checked).length;
   if (refs.englishAnalyzeBtn) refs.englishAnalyzeBtn.disabled = busy;
   if (refs.englishAnalyzeLabel) refs.englishAnalyzeLabel.textContent = busyAnalyze ? 'AI 分析中…' : 'AI 分析短语与生词';
+  if (refs.englishReanalyzeBtn) {
+    // 当前文本在当前设置下已有分析缓存时才显示「重新分析」（忽略缓存强制重新调用模型）。
+    const cached = findCachedEnglishAnalysis();
+    refs.englishReanalyzeBtn.hidden = busy || !cached;
+    refs.englishReanalyzeBtn.disabled = busy;
+    refs.englishReanalyzeBtn.title = '忽略缓存，重新调用 AI 生成并更新结果';
+  }
   if (refs.englishCancelBtn) {
     refs.englishCancelBtn.hidden = !busy;
     refs.englishCancelBtn.textContent = busySave ? '取消保存' : '取消分析';
@@ -4585,6 +5022,7 @@ async function openEnglishDialog() {
     e.history = await loadEnglishHistory();
     e.historyLoaded = true;
   }
+  await ensureEnglishAnalysisCache();
   updateEnglishHistoryInfo();
   refreshEnglishNotionHistory();
 
@@ -4595,6 +5033,7 @@ async function openEnglishDialog() {
     refs.englishText.value = suggestion.text;
     updateEnglishTextCount();
   }
+  updateEnglishControls();
 }
 
 function onEnglishTextInput() {
@@ -4608,11 +5047,11 @@ function onEnglishTextInput() {
     refs.englishResultsList.replaceChildren();
     hideEnglishResult();
     showEnglishStatus(null);
-    updateEnglishControls();
   }
+  updateEnglishControls();
 }
 
-async function analyzeEnglishText() {
+async function analyzeEnglishText({ force = false } = {}) {
   const e = state.english;
   if (e.analyzing || e.saving) return;
   const text = refs.englishText.value.trim();
@@ -4630,11 +5069,36 @@ async function analyzeEnglishText() {
     e.historyLoaded = true;
     updateEnglishHistoryInfo();
   }
+  await ensureEnglishAnalysisCache();
+  const level = refs.englishLevel.value || 'B1';
+  const key = englishAnalysisCacheKey({ text, settings: state.settings, level });
+  const cachedEntry = e.analysisCache && e.analysisCache.entries ? e.analysisCache.entries[key] : null;
+  const freshCache = cachedEntry && Date.now() - (Number(cachedEntry.savedAt) || 0) < ENGLISH_ANALYSIS_TTL_MS;
+
+  if (freshCache && !force) {
+    // 设置（模型 / 接口 / 目标水平）与提示词版本未变：直接复用上次生成的分析结果，不调用模型；
+    // 用当前学习历史重新标注陌生度，保证「新词 / 复习 / 已掌握」仍是最新的。
+    e.runId += 1;
+    e.saved = false;
+    e.reused = true;
+    hideEnglishResult();
+    const annotated = annotateCandidates(cachedEntry.analysis, ensureEnglishHistory());
+    annotated.forEach((item) => {
+      item.checked = item.status !== 'known';
+    });
+    e.items = annotated;
+    showEnglishStatus('info', `已复用 ${formatCacheTime(cachedEntry.savedAt)} 的 AI 分析结果（模型、目标水平与提示词未变，未重复调用模型）；需要新结果可点「重新分析」。`);
+    renderEnglishResults();
+    updateEnglishHistoryInfo();
+    return;
+  }
+
   const controller = new AbortController();
   const runId = ++e.runId;
   e.analyzing = true;
   e.controller = controller;
   e.saved = false;
+  e.reused = false;
   hideEnglishResult();
   showEnglishStatus('info', `正在用 AI 分析短语与生词…（参考历史记录 ${summarizeHistory(ensureEnglishHistory()).total} 条）`);
   updateEnglishControls();
@@ -4643,7 +5107,7 @@ async function analyzeEnglishText() {
       settings: state.settings,
       text,
       history: ensureEnglishHistory(),
-      level: refs.englishLevel.value || 'B1',
+      level,
       signal: controller.signal
     });
     if (runId !== e.runId) return;
@@ -4654,7 +5118,28 @@ async function analyzeEnglishText() {
     e.items = annotated;
     e.history = recordAnalysisInHistory(ensureEnglishHistory(), annotated, { sourceTitle: e.source.title || '' });
     saveEnglishHistory(e.history).catch(() => {});
-    showEnglishStatus(null);
+    // 写入分析缓存：下次同文本 + 同设置直接复用。
+    const cacheEntry = buildEnglishAnalysisCacheEntry({
+      key,
+      text,
+      level,
+      settings: state.settings,
+      source: e.source,
+      analysis: { phrases: result.phrases, words: result.words }
+    });
+    if (cacheEntry) {
+      try {
+        e.analysisCache = await putEnglishAnalysisCacheEntry(cacheEntry);
+        e.analysisCacheLoaded = true;
+      } catch (error) {
+        // 缓存写入失败不影响本次结果
+      }
+    }
+    if (force && cachedEntry) {
+      showEnglishStatus('info', '已重新分析并更新缓存；模型、目标水平与提示词未变时下次会直接复用。');
+    } else {
+      showEnglishStatus(null);
+    }
     renderEnglishResults();
     updateEnglishHistoryInfo();
     if (!annotated.length) {
@@ -4802,12 +5287,14 @@ function bindEvents() {
   refs.bridgeStatus.addEventListener('click', () => openSettings('voice'));
 
   // 素材来源
-  refs.extractBtn.addEventListener('click', () => loadPageMaterial({ autoPlay: true }));
+  // 手动点「提取本页 / 重新提取」强制重新识别并刷新该页的朗读稿缓存；
+  // 自动提取（打开侧栏 / 工具栏图标）会复用未过期的站点缓存。
+  refs.extractBtn.addEventListener('click', () => loadPageMaterial({ autoPlay: true, force: true }));
   refs.reextractBtn.addEventListener('click', () => {
     refs.pageChangeBar.hidden = true;
-    loadPageMaterial({ autoPlay: true });
+    loadPageMaterial({ autoPlay: true, force: true });
   });
-  refs.emptyExtractBtn.addEventListener('click', () => loadPageMaterial({ autoPlay: true, fromEmpty: true }));
+  refs.emptyExtractBtn.addEventListener('click', () => loadPageMaterial({ autoPlay: true, fromEmpty: true, force: true }));
   refs.selectionBtn.addEventListener('click', () => loadSelectionMaterial({ autoPlay: true }));
   refs.pasteBtn.addEventListener('click', openPasteDialog);
   refs.emptyPasteBtn.addEventListener('click', openPasteDialog);
@@ -5030,7 +5517,9 @@ function bindEvents() {
   // 英语学习词卡
   refs.englishCardBtn.addEventListener('click', openEnglishDialog);
   refs.englishText.addEventListener('input', onEnglishTextInput);
-  refs.englishAnalyzeBtn.addEventListener('click', analyzeEnglishText);
+  refs.englishAnalyzeBtn.addEventListener('click', () => analyzeEnglishText());
+  if (refs.englishReanalyzeBtn) refs.englishReanalyzeBtn.addEventListener('click', () => analyzeEnglishText({ force: true }));
+  refs.englishLevel.addEventListener('change', () => updateEnglishControls());
   refs.englishCancelBtn.addEventListener('click', cancelEnglishOperation);
   refs.englishAiConfigBtn.addEventListener('click', () => openSettings('translate'));
   refs.englishNotionConfigBtn.addEventListener('click', () => openSettings('notion'));
@@ -5061,9 +5550,11 @@ function bindEvents() {
   // 缓存管理
   if (refs.manageTranslateCacheBtn) refs.manageTranslateCacheBtn.addEventListener('click', () => openCacheManager('translate'));
   if (refs.manageAudioCacheBtn) refs.manageAudioCacheBtn.addEventListener('click', () => openCacheManager('audio'));
+  if (refs.manageSiteCacheBtn) refs.manageSiteCacheBtn.addEventListener('click', () => openCacheManager('site'));
   refs.cacheTabs.forEach((tab, index) => {
     if (!tab) return;
-    tab.addEventListener('click', () => switchCacheManagerTab(tab.id === 'cache-tab-translate' ? 'translate' : 'audio'));
+    const tabKind = tab.dataset.cacheTab || (tab.id === 'cache-tab-translate' ? 'translate' : 'audio');
+    tab.addEventListener('click', () => switchCacheManagerTab(tabKind));
     tab.addEventListener('keydown', (event) => {
       let nextIndex = null;
       if (event.key === 'ArrowRight') nextIndex = (index + 1) % refs.cacheTabs.length;
@@ -5073,41 +5564,51 @@ function bindEvents() {
       if (nextIndex === null) return;
       event.preventDefault();
       const nextTab = refs.cacheTabs[nextIndex];
-      switchCacheManagerTab(nextTab.id === 'cache-tab-translate' ? 'translate' : 'audio', { focus: true });
+      if (!nextTab) return;
+      const nextKind = nextTab.dataset.cacheTab || (nextTab.id === 'cache-tab-translate' ? 'translate' : 'audio');
+      switchCacheManagerTab(nextKind, { focus: true });
     });
   });
-  refs.cacheAudioVoiceFilter.addEventListener('change', () => {
-    state.cacheManager.filters.audioVoice = refs.cacheAudioVoiceFilter.value || 'all';
-    resetCacheManagerClearArm();
-    renderCacheManager();
+  const bindCacheFilter = (select, filterKey) => {
+    if (!select) return;
+    select.addEventListener('change', () => {
+      state.cacheManager.filters[filterKey] = select.value || 'all';
+      resetCacheManagerClearArm();
+      renderCacheManager();
+    });
+  };
+  const bindCacheSearch = (input, filterKey) => {
+    if (!input) return;
+    input.addEventListener('input', () => {
+      state.cacheManager.filters[filterKey] = input.value;
+      resetCacheManagerClearArm();
+      renderCacheManager();
+    });
+  };
+  bindCacheFilter(refs.cacheAudioVoiceFilter, 'audioVoice');
+  bindCacheFilter(refs.cacheAudioSiteFilter, 'audioSite');
+  bindCacheSearch(refs.cacheAudioSearch, 'audioQuery');
+  bindCacheFilter(refs.cacheTranslateLangFilter, 'translateLang');
+  bindCacheFilter(refs.cacheTranslateSiteFilter, 'translateSite');
+  bindCacheSearch(refs.cacheTranslateSearch, 'translateQuery');
+  bindCacheFilter(refs.cacheSiteTypeFilter, 'siteType');
+  bindCacheSearch(refs.cacheSiteSearch, 'siteQuery');
+  bindCacheFilter(refs.cacheEnglishSiteFilter, 'englishSite');
+  bindCacheSearch(refs.cacheEnglishSearch, 'englishQuery');
+  CACHE_KIND_KEYS.forEach((kind) => {
+    const cap = kind[0].toUpperCase() + kind.slice(1);
+    const selectAll = refs[`cache${cap}SelectAll`];
+    const list = refs[`cache${cap}List`];
+    if (selectAll) selectAll.addEventListener('change', () => toggleCacheSelectAll(kind, selectAll.checked));
+    if (list) list.addEventListener('change', onCacheListChange);
   });
-  refs.cacheAudioSearch.addEventListener('input', () => {
-    state.cacheManager.filters.audioQuery = refs.cacheAudioSearch.value;
-    resetCacheManagerClearArm();
-    renderCacheManager();
-  });
-  refs.cacheTranslateLangFilter.addEventListener('change', () => {
-    state.cacheManager.filters.translateLang = refs.cacheTranslateLangFilter.value || 'all';
-    resetCacheManagerClearArm();
-    renderCacheManager();
-  });
-  refs.cacheTranslateSearch.addEventListener('input', () => {
-    state.cacheManager.filters.translateQuery = refs.cacheTranslateSearch.value;
-    resetCacheManagerClearArm();
-    renderCacheManager();
-  });
-  refs.cacheAudioSelectAll.addEventListener('change', () => toggleCacheSelectAll('audio', refs.cacheAudioSelectAll.checked));
-  refs.cacheTranslateSelectAll.addEventListener('change', () => toggleCacheSelectAll('translate', refs.cacheTranslateSelectAll.checked));
-  refs.cacheAudioList.addEventListener('change', onCacheListChange);
-  refs.cacheTranslateList.addEventListener('change', onCacheListChange);
   refs.cacheDeleteSelectedBtn.addEventListener('click', deleteSelectedCacheEntries);
   refs.cacheClearAllBtn.addEventListener('click', onCacheClearAllClick);
   refs.cacheDialog.addEventListener('close', () => {
     state.cacheManager.clearAllArmed = false;
     clearTimeout(state.cacheManager.clearAllTimer);
     state.cacheManager.clearAllTimer = 0;
-    state.cacheManager.selected.audio.clear();
-    state.cacheManager.selected.translate.clear();
+    CACHE_KIND_KEYS.forEach((kind) => state.cacheManager.selected[kind].clear());
   });
 
   // 设置对话框关闭时中止未完成的测试
@@ -5209,6 +5710,12 @@ async function init() {
     state.cache = await loadTranslationCache();
   } catch (error) {
     state.cache = {};
+  }
+
+  try {
+    state.siteProfiles = await loadSiteProfiles();
+  } catch (error) {
+    state.siteProfiles = {};
   }
 
   try {

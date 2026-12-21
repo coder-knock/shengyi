@@ -293,7 +293,9 @@ function buildOffscreenPayload(session, chunks = null) {
     voice: session.voice,
     rate: session.rate,
     bridgeUrl: session.bridgeUrl,
-    granularity: session.granularity
+    granularity: session.granularity,
+    site: session.site || '',
+    url: session.url || ''
   };
 }
 
@@ -357,7 +359,9 @@ async function startPrefetchForPage(session, { source = 'auto' } = {}) {
       bridgeUrl: session.bridgeUrl,
       texts: chunks.map((chunk) => chunk.text),
       source,
-      tabId: session.tabId
+      tabId: session.tabId,
+      site: session.site || '',
+      url: session.url || ''
     });
   } catch (error) {
     return null;

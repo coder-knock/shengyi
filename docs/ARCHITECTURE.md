@@ -120,9 +120,12 @@
 | 存储 | 键 / 库 | 内容 | 读写方 |
 | --- | --- | --- | --- |
 | `chrome.storage.local` | `vb_settings` | 设置（分语言音色 / 语速、autoPregen、granularity、targetLang / targetLangPinned、AI、Notion 等） | Sidepanel / SW / 设置窗口 |
-|  | `vb_translation_cache` | `{ key: { v, t, source?, target?, targetLabel?, engine?, engineLabel? } }`，最多 400 条 / 14 天 | Sidepanel |
+|  | `vb_translation_cache` | `{ key: { v, t, source?, target?, targetLabel?, engine?, engineLabel?, site?, url? } }`，最多 400 条 / 14 天 | Sidepanel |
 |  | `vb_voice_catalog` | `{ fetchedAt, voices }` 在线音色缓存 | Sidepanel / SW |
 |  | `vb_english_history` | `{ version, words: { key: { text, kind, meaning, level, status, firstSeenAt, lastSeenAt, seenCount, cardCount, lastSource } }, updatedAt }` 最多 600 条 | Sidepanel / 英语词卡 |
+|  | `vb_english_analysis_cache` | `{ version, entries: { key: { textPreview, level, model, baseUrl, source, analysis: { phrases, words }, savedAt } } }`，最多 40 条 / 30 天；key 含文本指纹 + 模型 / 接口 / 水平 / 提示词版本 | Sidepanel / 英语词卡 |
+|  | `vb_site_profiles` | `{ version, sites: { host: { host, name, lang, summary: { zh, en }, filter, version, updatedAt } } }`，最多 150 个站点；站点语言识别画像 + 记住的同语言段 | Sidepanel |
+|  | `vb_site_materials` | `{ version, pages: { url: { url, host, site, title, blocks, truncated, chars, savedAt, version } } }`，最多 40 篇 / 约 12 万字 / 24 小时过期 | Sidepanel |
 | `chrome.storage.session` | `vbPendingAction` | 一次性动作（右键 / 图标） | SW / Sidepanel |
 |  | `vbPrefetchJob` | 预朗诵任务进度（completed、skipped、deferred、revived、skipNotes、failCounts、urgent、cursor、retryRound、retryAt、lastSuccessAt…），**不含片段文本** | SW |
 |  | `vbPrefetchItems` | 预朗诵片段列表 `{ id, items }`，仅在创建任务时写一次 | SW |
@@ -169,17 +172,22 @@
 
 ## 6. 缓存管理
 
-- 入口：设置 → 通用 → 「管理语音缓存 / 管理翻译缓存」，与设置弹窗叠加（原生 `<dialog>` 支持多层模态）。
-- 语音缓存列表读取 `getAudioCacheEntries()`：按 `savedAt` 倒序，显示文本预览、音色、语速、大小、时间；可按音色筛选、搜索文本、全选当前筛选结果、半选态提示、逐条勾选删除或二次确认清空本类全部。
+- 入口：设置 → 通用 → 「管理语音缓存 / 管理翻译缓存 / 管理站点缓存」，与设置弹窗叠加（原生 `<dialog>` 支持多层模态）；同一对话框四个页签：语音缓存 / 翻译缓存 / 站点识别 / AI 分析，各自有「全选当前筛选结果」、删除所选与二次确认清空本类全部。
+- **站点识别缓存**（`lib/site-cache.js`）：
+  - 站点语言画像 `vb_site_profiles`：每次页面提取后按 `hostname` 记录主语言、中文 / English 段统计与当前同语言段筛选（`upsertSiteProfile`）；下次同一网站打开时 `resolveSiteFilter()` 优先返回记忆的语言段（仅当本页仍有该语言段），否则回退默认推断。用户在素材卡切换语言段（`switchSourceLangFilter`）会立即写回画像。识别版本 `RECOGNITION_VERSION` 变化时旧画像失效。
+  - 页面朗读稿 `vb_site_materials`：自动提取（侧栏打开自动提取 / 工具栏图标 / 选区无选中回退整页）时先按 URL 查缓存，`isMaterialReusable()`（版本 + 24 小时 TTL）命中就复用段落、跳过正文提取与语言识别，素材卡显示「已复用上次识别」；手动点「提取本页 / 重新提取」传 `force: true` 强制重新提取并刷新缓存。缓存按条数（40）、总字数（约 12 万）裁剪，过期条目在规范化时直接丢弃。
+  - 清理时删除 `site:<host>` 会同时删除该站点下的 `page:<url>` 朗读稿；只删 `page:<url>` 则保留站点画像。
+- **英语 AI 分析缓存**（`lib/english.js`）：`englishAnalysisCacheKey()` = 文本指纹 + `englishAnalysisIdentity()`（接口 URL、模型、目标水平、提示词版本）；设置未变时 `analyzeEnglishText()` 直接复用缓存结果，`annotateCandidates()` 仍用当前学习历史重新标注陌生度且不重复累计历史；命中时显示「已复用 … 的 AI 分析结果」并露出「重新分析」按钮（`force: true` 忽略缓存重新调用并覆盖同一条）；换模型 / 接口 / 水平后键变化自动重新生成。学习历史**不**进入缓存键，避免分析一次就更新历史导致缓存永远不命中。
+- 语音缓存列表读取 `getAudioCacheEntries()`：按 `savedAt` 倒序，显示文本预览、站点归属、音色、语速、大小、时间；可按站点 / 音色筛选、搜索文本、全选当前筛选结果、半选态提示、逐条勾选删除或二次确认清空本类全部。语音条目记录 `site/url` 仅用于管理筛选，不参与缓存键；预朗诵（`prefetch.js` 的 job 携带 `site/url` 并在 `putCachedAudio` 写入）、Offscreen 播放器、侧边栏播放/翻译请求三条写入路径都会带上站点。
 - 删除语音缓存前先停止当前后台预朗诵任务并记录 `suppressedSignature`，避免已删除片段被自动重新合成；同步清理 `state.persistedKeys`、`audioCache` 内存缓存，并通知 Offscreen 清理内存 LRU。
-- 翻译缓存列出有效（14 天内）条目：译文预览、原文预览（新记录附带）、目标语言、引擎、时间；可按语言筛选 / 搜索；删除后立即 `saveTranslationCache(state.cache)` 重写 `chrome.storage.local`。
-- 兼容旧缓存：旧语音记录缺少 `text/voice/rateToken` 时从缓存键解析音色与语速并提示无文本预览；旧译文记录缺少元数据时归类为「历史缓存」，仍可按条删除。
+- 翻译缓存列出有效（14 天内）条目：译文预览、原文预览（新记录附带）、站点归属、目标语言、引擎、时间；可按站点 / 语言筛选 / 搜索；删除后立即 `saveTranslationCache(state.cache)` 重写 `chrome.storage.local`。
+- 兼容旧缓存：旧语音记录缺少 `text/voice/rateToken` 时从缓存键解析音色与语速并提示无文本预览（站点显示「未标注」）；旧译文记录缺少元数据时归类为「历史缓存」，仍可按条删除。
 
 ## 7. 英语学习与 Notion 词卡流程
 
 - 入口：侧边栏素材卡「英语词卡」→ `english-dialog`。文本优先级：侧边栏选区 → 网页英文选区（`VB_EXTRACT`）→ 当前朗读英文段落 → 素材中的英文段落。
 - 历史记录：本地 `vb_english_history` 保存曾分析 / 制卡的词与短语；若配置了词卡数据库，打开对话框时通过 `notionFetchVocabWords()` 拉取 Notion 词卡标题并入本地历史（每页 100 条、最多 2 页）。已掌握（`known`）跳过，已出现（`review`）作为复习词，未出现为 `new`。
-- AI 分析：`callEnglishAnalysis()` 使用设置里的 OpenAI 兼容配置（`baseUrl/model/apiKey`，本地 Ollama 可无 Key）；`buildEnglishPrompt()` 注入 CEFR 目标水平、已掌握 / 学习中 / 最近遇见词表与严格 JSON 输出要求；`parseEnglishAnalysis()` 容错代码围栏、前后说明、去重和字段长度；失败（401/404/429/网络 / 非法 JSON）映射为中文提示。
+- AI 分析：`callEnglishAnalysis()` 使用设置里的 OpenAI 兼容配置（`baseUrl/model/apiKey`，本地 Ollama 可无 Key）；`buildEnglishPrompt()` 注入 CEFR 目标水平、已掌握 / 学习中 / 最近遇见词表与严格 JSON 输出要求；`parseEnglishAnalysis()` 容错代码围栏、前后说明、去重和字段长度；失败（401/404/429/网络 / 非法 JSON）映射为中文提示。分析结果写入 `vb_english_analysis_cache`：同文本 + 同设置（接口 / 模型 / 水平 / 提示词版本）再次分析直接复用缓存，不重复调用模型也不重复累计学习历史；复用时仍按当前历史重新标注陌生度；「重新分析」或被清理后重新生成。缓存条目保留来源标题 / 站点，供缓存管理按站点筛除。
 - 结果选择：短语与单词卡片显示类型（短语 / 单词）、陌生度（新词 / 复习 / 已掌握）、CEFR、音标、词性、释义、例句与 AI 解析；默认勾选非已掌握项，可逐条或全选调整。
 - 保存到 Notion：`notionSaveVocabCards()` 逐张 `POST /pages` 到「声译词卡」数据库，属性含词卡（title）、类型、释义、音标、词性、例句、AI 解析、级别、状态、来源、来源链接、首次遇到、最近出现、出现次数、复习检查；正文块依次为例句 quote、AI 解析 paragraph、来源链接 bulleted_list_item、间隔复习 heading + 3 个 to_do 清单。
 - 历史更新：分析时 `recordAnalysisInHistory()` 增加出现次数；保存后 `recordCardsSaved()` 增加 `cardCount` 并把非已掌握词标记为 `learning`。

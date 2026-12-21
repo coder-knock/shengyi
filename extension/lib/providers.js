@@ -613,7 +613,7 @@ async function tryResolveAuto(sourceLang, targetLang, settings) {
  * 翻译一组段落，自动去重、读写缓存，并在「自动」模式下选择合适的引擎。
  *
  * @param {string[]} texts 段落文本数组
- * @param {object} options { target, settings, signal, cache: {get(key), set(key, value)}, onProgress, onDownload }
+ * @param {object} options { target, settings, signal, cache: {get(key), set(key, value)}, onProgress, onDownload, site, url }
  * @returns {Promise<{translations: string[], engine: string, engineLabel: string, target: string, sourceLang: string, notice: string|null, cachedCount: number}>}
  */
 export async function translateUnits(texts, options) {
@@ -711,6 +711,9 @@ export async function translateUnits(texts, options) {
       engine: actualEngine,
       engineLabel: engineLabel(actualEngine, settings)
     };
+    // 站点归属仅用于缓存管理里按站点查看 / 清理，不参与缓存键（同文本仍跨站复用）。
+    if (typeof options.site === 'string' && options.site) cacheMeta.site = options.site.slice(0, 120);
+    if (typeof options.url === 'string' && options.url) cacheMeta.url = options.url.slice(0, 400);
     missing.forEach((text, index) => {
       const value = String(translations[index] || '').trim();
       if (!value) throw new TranslationError('翻译引擎返回了空结果，请重试。', 'EMPTY_RESULT');
