@@ -10,7 +10,7 @@ import {
 } from './prefetch.js';
 import {
   startInlineReading, startInlineFromPanel, stopPageSession, handlePageRequest, handleOffscreenState,
-  getPageSession, initPageSessionHost, isRestrictedUrl, menuPrefersSelection
+  getPageSession, initPageSessionHost, isRestrictedUrl, menuPrefersSelection, prunePageSessionBackup
 } from './page-session.js';
 import { recordDiag } from '../lib/diag.js';
 
@@ -196,6 +196,7 @@ chrome.runtime.onStartup.addListener(async () => {
   }
   ensureContextMenus();
   resumePrefetch().catch(() => {});
+  prunePageSessionBackup().catch(() => {});
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {

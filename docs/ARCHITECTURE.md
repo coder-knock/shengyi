@@ -1,4 +1,4 @@
-# 声译 v1.2.8 · 架构文档
+# 声译 v1.2.9 · 架构文档
 
 > 本文档与 `docs/diagrams/shengyi-architecture.drawio` 保持同步。图中所有架构图均由 draw.io 绘制并导出为 PNG（非文本图）；修改图后请重新导出并覆盖 `docs/diagrams/*.png`。
 
@@ -69,6 +69,7 @@
 | 3 | 本地语音桥 `POST /synthesize` | Edge TTS；服务端内存缓存 + 单次自动重试；浏览器侧同时有超时保护 |
 
 - Offscreen 因 `AUDIO_PLAYBACK` 空闲被回收时，Service Worker 通过 `restoreOffscreen(session)` 用 `storage.session` 中的会话、队列与 `currentIndex` 重建播放器；暂停中点击继续可无缝恢复。`startIndex` 由调用方放在消息顶层，`loadSession()` 优先读取它，**保证恢复后停在原段落而不是退回第 1 段**（实测：销毁 Offscreen 后恢复，修复前回到第 1 段，修复后保持第 4 段）。
+- **会话备份恢复**：`saveSession()` 把当前会话同步镜像到 `chrome.storage.local` 的 `vbPageSessionBackup`；`storage.session` 被清空（扩展重载 / 更新 / 浏览器重启）时，`ensurePageSession()` 读取备份并校验：24 小时内、标签页仍在且同路径、页面内容脚本有响应（`VB_PAGE_QUERY action=ping`）。通过后按真实 Offscreen 快照（`VB_OFFSCREEN_QUERY`）对齐进度与播放态；播放器已不在则 `restoreOffscreen` 重建为暂停态并推送 `VB_PAGE_STATE`，不会误报「会话已结束」。恢复后首次 `toggle` / `pause` 在确认无真实播放时只返回已暂停（返回 `recovered: true, paused: true`），不突然外放；点 `play` 从原 `currentIndex` 继续。备份在 `stopPageSession` / 切页 / 关闭标签页时删除，过期或朗读条不在时由恢复流程或启动清理（`prunePageSessionBackup`）丢弃；`getSession()` 读取 `storage.session` 偶发异常时不再缓存 `null`。
 - 暂停状态下切换音色 / 语速同样会丢弃旧音频并按新设置重新合成（`setRate` / `setVoice`），避免点播放时复用旧音色的缓存音频。
 - 侧边栏与原文朗读互斥：原文开始播放时广播 `VB_PAGE_STARTED` 暂停侧边栏播放器；侧边栏 `playIndex()` 发送 `VB_PAGE_REQUEST action=stop` 结束原文会话。
 - 标签页 `onRemoved` / `onUpdated(status=loading)` 会清理会话、停止 Offscreen 与该标签页的后台预朗诵任务；单页应用路由切换（`onUpdated` 带来 `changeInfo.url` 且协议 + 域名 + 路径变化）同样会结束会话并收起原文标注层，避免高亮落在已经替换掉的正文上。
@@ -126,6 +127,7 @@
 |  | `vb_english_analysis_cache` | `{ version, entries: { key: { textPreview, level, model, baseUrl, source, analysis: { phrases, words }, savedAt } } }`，最多 40 条 / 30 天；key 含文本指纹 + 模型 / 接口 / 水平 / 提示词版本 | Sidepanel / 英语词卡 |
 |  | `vb_site_profiles` | `{ version, sites: { host: { host, name, lang, summary: { zh, en }, filter, version, updatedAt } } }`，最多 150 个站点；站点语言识别画像 + 记住的同语言段 | Sidepanel |
 |  | `vb_site_materials` | `{ version, pages: { url: { url, host, site, title, blocks, truncated, chars, savedAt, version } } }`，最多 40 篇 / 约 12 万字 / 24 小时过期 | Sidepanel |
+|  | `vbPageSessionBackup` | `{ savedAt, session }` 当前原文朗读会话的临时镜像（`storage.session` 被清空后恢复用；停止 / 换页即删，24 小时过期，启动清理） | SW |
 |  | `vb_diag_log` | 异常诊断日志环形数组（最多 300 条：`{ t, level, source, event, message?, data? }`；自动屏蔽 `sk-` / `ntn_` / `ghp_` 等密钥格式，不记录正文） | SW / Sidepanel / Offscreen / Page |
 | `chrome.storage.session` | `vbPendingAction` | 一次性动作（右键 / 图标） | SW / Sidepanel |
 |  | `vbPrefetchJob` | 预朗诵任务进度（completed、skipped、deferred、revived、skipNotes、failCounts、urgent、cursor、retryRound、retryAt、lastSuccessAt…），**不含片段文本** | SW |

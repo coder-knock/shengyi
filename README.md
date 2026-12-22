@@ -1,4 +1,4 @@
-# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.8
+# 声译 · 网页朗读与翻译 Chrome 扩展 v1.2.9
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-00D4FF.svg)](LICENSE)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4.svg)](extension/manifest.json)
@@ -94,7 +94,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 ### 1.2 加载扩展
 
 1. 打开 `chrome://extensions`，开启右上角「开发者模式」。
-2. 点「加载已解压的扩展程序」，选择本项目的 **`extension`** 文件夹（或解压 `shengyi-extension-1.2.8.zip` 后的文件夹）。
+2. 点「加载已解压的扩展程序」，选择本项目的 **`extension`** 文件夹（或解压 `shengyi-extension-1.2.9.zip` 后的文件夹）。
 3. 首次安装会自动打开使用指南页 `welcome/welcome.html`；把它固定到工具栏，方便随时点击。
 4. 修改任何文件后，在 `chrome://extensions` 的「声译」卡片点刷新按钮即可生效。
 
@@ -187,7 +187,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 - **段落前的播放小图标**：每个可朗读段落前有一个半透明圆形播放键，鼠标悬停变亮，点击即从该段开始朗读；当前正在朗读的段落显示为动态声波图标。图标放在独立的 Shadow DOM 覆盖层里按文档坐标定位，**不修改网页正文 DOM**；它们不进入页面的 Tab 顺序（避免给长文章插入几百个焦点停靠点），键盘用户仍可用朗读条控制。直接点击段落文字同样可以起播。
 - **原文定位**：把页面可见文本压成紧凑串并建立字符到 DOM 的映射；段落按提取顺序依次匹配，句子 / 长句片段在段内匹配。隐藏元素、站点导航、朗读条自身不参与映射。
 - **标注方式**：`::highlight(shengyi-current)` 青色高亮当前段 / 句并加下划线，`::highlight(shengyi-read)` 保留很淡的已读标记；页面其余文字、排版与交互不受影响。
-- **后台播放**：`offscreen/offscreen.html` 持有 `Audio`，向本地语音桥取音频并优先命中 IndexedDB 缓存；播放 / 暂停、上一句 / 下一句、进度、语速、音色与粒度全部经 Service Worker 转发。Offscreen 因空闲被浏览器回收后，Service Worker 用 `chrome.storage.session` 的会话（含当前段）自动重建，断点继续。
+- **后台播放**：`offscreen/offscreen.html` 持有 `Audio`，向本地语音桥取音频并优先命中 IndexedDB 缓存；播放 / 暂停、上一句 / 下一句、进度、语速、音色与粒度全部经 Service Worker 转发。Offscreen 因空闲被浏览器回收后，Service Worker 用 `chrome.storage.session` 的会话（含当前段）自动重建，断点继续。会话同时镜像到 `chrome.storage.local`（`vbPageSessionBackup`）：扩展重载 / 更新 / 浏览器重启会把 `storage.session` 清空，只要页面里的朗读条还在，就会自动从备份恢复到读到的段落（暂停态），不会把读到一半误判成「会话已结束」；点暂停只校准为已暂停、不突然外放，点播放从原段落继续。
 - **朗读条**：Shadow DOM 隔离样式，固定在页面底部；包含状态、进度条、播放控制、按段 / 逐句切换、语速、音色、预朗诵进度、侧栏入口、收起与结束。窄屏自动换行适配。
 - **与侧边栏协同**：网页开始朗读时自动暂停侧边栏播放；在侧边栏点播放会结束原文朗读。标签页关闭或刷新时 Service Worker 自动清理会话、Offscreen 播放与后台任务。
 
@@ -352,7 +352,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 | `options_ui`（manifest） | 扩展选项页 `options/options.html`，重定向到独立设置窗口模式 `sidepanel.html?settings=1` |
 
 - **不常驻内容脚本**：`content/extractor.js` 与 `content/page-reader.js` 只在点击工具栏 / 右键「在原文中朗读并标注」时注入；提取脚本只读，标注层只添加一个 Shadow DOM 朗读条并通过 CSS Custom Highlight API 着色，不修改网页正文 DOM。
-- **本地存储**：`chrome.storage.local` 保存设置（API Key、Notion Token 只在本机，不同步）、翻译缓存、音色目录；IndexedDB `shengyi-audio-v1` 保存朗读音频（最多 500 条 / 60 MB）；`chrome.storage.session` 暂存一次性动作、后台预朗诵任务与原文朗读会话（便于 Service Worker / Offscreen 恢复）；`chrome.storage.local` 的 `vb_english_history` 保存英语学习历史（最近 600 个词 / 短语）。`vb_diag_log` 保存最近的异常诊断日志（最多 300 条，仅本机、按需手动导出）；没有统计 SDK，不后台采集。
+- **本地存储**：`chrome.storage.local` 保存设置（API Key、Notion Token 只在本机，不同步）、翻译缓存、音色目录；IndexedDB `shengyi-audio-v1` 保存朗读音频（最多 500 条 / 60 MB）；`chrome.storage.session` 暂存一次性动作、后台预朗诵任务与原文朗读会话（便于 Service Worker / Offscreen 恢复）；当前朗读会话另在 `chrome.storage.local` 的 `vbPageSessionBackup` 留一份临时镜像（停止 / 换页即删，异常残留 24 小时过期、浏览器启动清理），用于扩展重载或浏览器重启后从原段落续读；`chrome.storage.local` 的 `vb_english_history` 保存英语学习历史（最近 600 个词 / 短语）。`vb_diag_log` 保存最近的异常诊断日志（最多 300 条，仅本机、按需手动导出）；没有统计 SDK，不后台采集。
 - **数据去向**：朗读文本只发给本机语音桥并转发至微软 Edge 朗读服务；翻译文本只发给所选翻译引擎；摘抄文本、备注、来源链接与（勾选时的）音频只发往 `api.notion.com`。不勾选附语音时不会上传音频。
 - **语音桥**：只监听 `127.0.0.1`，校验 Host 为回环地址、Origin 仅允许 `chrome-extension://`，拒绝所有网页来源；限制请求体（32 KB）与参数格式；无文件读写或任意 URL 代理。同时合成上限 4 路、同一段文本并发合并为一次合成，单连接读取超时 20 秒。未设配对码，对本机其它程序不设防；如需只允许自己的扩展，可启动前设置环境变量 `SHENGYI_ALLOWED_EXTENSIONS=<扩展ID>`（多个用逗号分隔），未设置时保持「任意扩展可调用」的兼容行为。
 - **内容安全**：网页文本、译文、Notion 返回内容都经 `textContent` 写入；链接仅使用已知的 Notion 返回 URL / 当前页面 URL；扩展页 CSP 仅允许本地脚本。
@@ -362,7 +362,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 ```text
 shengyi/
 ├── extension/                      # ← 在 chrome://extensions 里加载这一层
-│   ├── manifest.json               # Manifest V3，v1.2.8（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
+│   ├── manifest.json               # Manifest V3，v1.2.9（sidePanel / storage / scripting / tabs / contextMenus / offscreen / alarms）
 │   ├── background/
 │   │   ├── service-worker.js       # 工具栏 / 右键菜单 / 消息总线 / alarms 唤醒 / 生命周期清理
 │   │   ├── prefetch.js             # 后台分段预朗诵（批次、单段重试、waiting 自动恢复、保活）
@@ -526,6 +526,6 @@ CI 会在每次 PR 上自动跑单元测试、语法检查、凭据扫描与打�
 
 ---
 
-声译 v1.2.8 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
+声译 v1.2.9 · 本地优先的网页朗读与翻译扩展。让每一段文字，都有声音。
 
 开源许可：[MIT](LICENSE) © 2026 声译 / 拿客声译 contributors

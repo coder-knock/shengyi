@@ -1379,6 +1379,11 @@
         sendResponse({ ok: true });
         return false;
       case 'VB_PAGE_QUERY':
+        if (message.action === 'ping') {
+          // 供后台判断页面朗读条是否仍在：仍在则读到一半的会话可从备份恢复。
+          sendResponse({ ok: true, active: Boolean(active && host && host.isConnected) });
+          return false;
+        }
         if (message.action === 'firstVisibleBlock') {
           const blockIndex = firstVisibleBlockIndex();
           sendResponse({ ok: true, blockIndex: Number.isInteger(blockIndex) ? blockIndex : null });

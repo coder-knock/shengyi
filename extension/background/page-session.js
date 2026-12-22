@@ -18,6 +18,8 @@ import {
 import { recordDiag } from '../lib/diag.js';
 
 const PAGE_SESSION_KEY = 'vbPageSession';
+const PAGE_SESSION_BACKUP_KEY = 'vbPageSessionBackup';
+const PAGE_SESSION_BACKUP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
 const MAX_PAGE_BLOCKS = 320;
 const MAX_PAGE_CHARS = 30000;
@@ -175,8 +177,21 @@ function chunkSummary(chunk) {
 
 async function saveSession() {
   try {
-    if (pageSession) await chrome.storage.session.set({ [PAGE_SESSION_KEY]: pageSession });
-    else await chrome.storage.session.remove(PAGE_SESSION_KEY);
+    if (pageSession) {
+      await chrome.storage.session.set({ [PAGE_SESSION_KEY]: pageSession });
+      // storage.session 会在浏览器重启 / 扩展重载 / 更新时被清空；同时镜像到 storage.local，
+      // 之后若后台会话丢失而页面朗读条仍在，可从备份恢复，不会把读到一半的文章误判成「会话已结束」。
+      try {
+        await chrome.storage.local.set({
+          [PAGE_SESSION_BACKUP_KEY]: { savedAt: Date.now(), session: pageSession }
+        });
+      } catch (error) {
+        // 备份失败不影响正在进行的会话
+      }
+    } else {
+      await chrome.storage.session.remove(PAGE_SESSION_KEY);
+      await chrome.storage.local.remove(PAGE_SESSION_BACKUP_KEY).catch(() => {});
+    }
   } catch (error) {
     console.warn('[声译] 保存原文朗读会话失败：', error);
   }
@@ -188,9 +203,134 @@ async function getSession() {
     const stored = await chrome.storage.session.get(PAGE_SESSION_KEY);
     pageSession = stored && stored[PAGE_SESSION_KEY] ? stored[PAGE_SESSION_KEY] : null;
   } catch (error) {
-    pageSession = null;
+    // 读取暂时失败时不要把 pageSession 缓存成 null，否则本次 Service Worker 生命周期里
+    // 会一直把仍在进行的朗读误判成「会话已结束」。
+    return null;
   }
   return pageSession;
+}
+
+/** 查询 Offscreen 播放器现状（用于恢复会话后校准真实的播放 / 暂停状态）。 */
+async function queryOffscreenState() {
+  try {
+    if (!(await hasOffscreenDocument())) return null;
+    const response = await chrome.runtime.sendMessage({ type: 'VB_OFFSCREEN_QUERY' });
+    return response && response.ok && response.state ? response.state : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+let recoveringSession = null;
+
+/**
+ * 从 storage.local 备份恢复「读到一半」的原文朗读会话。
+ * 触发条件：storage.session 被清空（浏览器重启 / 扩展重载 / 更新）但页面里的朗读条仍在。
+ * 校验：备份未过期、标签页仍存在且路径一致、页面内容脚本仍有响应；否则清理备份。
+ */
+async function recoverPageSession() {
+  if (recoveringSession) return recoveringSession;
+  recoveringSession = (async () => {
+    let stored = null;
+    try {
+      stored = await chrome.storage.local.get(PAGE_SESSION_BACKUP_KEY);
+    } catch (error) {
+      stored = null;
+    }
+    const backup = stored && stored[PAGE_SESSION_BACKUP_KEY];
+    const raw = backup && backup.session && typeof backup.session === 'object' ? backup.session : null;
+    const dropBackup = () => chrome.storage.local.remove(PAGE_SESSION_BACKUP_KEY).catch(() => {});
+    if (!raw || !Array.isArray(raw.blocks) || !raw.blocks.length || typeof raw.tabId !== 'number') {
+      if (backup) await dropBackup();
+      pageSession = null;
+      return null;
+    }
+    const savedAt = Number(backup.savedAt) || Number(raw.updatedAt) || 0;
+    if (!savedAt || Date.now() - savedAt > PAGE_SESSION_BACKUP_MAX_AGE_MS) {
+      await dropBackup();
+      pageSession = null;
+      return null;
+    }
+    let tab = null;
+    try {
+      tab = await chrome.tabs.get(raw.tabId);
+    } catch (error) {
+      tab = null;
+    }
+    if (!tab || !tab.url || !samePath(tab.url, raw.url)) {
+      await dropBackup();
+      pageSession = null;
+      return null;
+    }
+    // 页面里必须还有朗读条（内容脚本有响应）才值得恢复；刷新 / 关掉页面后残留备份直接丢弃。
+    // 旧版内容脚本对未知 action 会返回 { ok:false }，只要有响应就说明脚本还在。
+    const ping = await sendTab(raw.tabId, { type: 'VB_PAGE_QUERY', action: 'ping' });
+    if (!ping || (ping.ok === true && ping.active === false)) {
+      await dropBackup();
+      pageSession = null;
+      return null;
+    }
+
+    const session = { ...raw };
+    pageSession = session;
+    const chunks = buildChunksForSession(session);
+    session.currentIndex = clampIndex(session.currentIndex, chunks.length);
+    lastPlayerState = null;
+    const snapshot = await queryOffscreenState();
+    if (snapshot && snapshot.active && snapshot.sessionId === session.id) {
+      // 播放器仍然活着：直接对齐它的真实进度与播放状态。
+      lastPlayerState = snapshot;
+      if (Number.isInteger(snapshot.currentIndex)) session.currentIndex = clampIndex(snapshot.currentIndex, chunks.length);
+      await saveSession();
+      await sendTab(session.tabId, { type: 'VB_PAGE_STATE', state: combinedState(session) });
+    } else {
+      // 播放器已随扩展重载 / 浏览器重启消失：按备份进度重建为「已暂停」，等用户点播放继续。
+      await restoreOffscreen(session);
+      await saveSession();
+    }
+    recordDiag({
+      level: 'warn',
+      source: 'page',
+      event: 'session_recovered',
+      message: '原文朗读会话已从本地备份恢复（读到一半，未结束）',
+      data: {
+        tabId: session.tabId,
+        currentIndex: session.currentIndex,
+        total: chunks.length,
+        livePlayer: Boolean(snapshot && snapshot.active && snapshot.sessionId === session.id)
+      }
+    });
+    return session;
+  })().catch((error) => {
+    pageSession = null;
+    return null;
+  }).finally(() => {
+    recoveringSession = null;
+  });
+  return recoveringSession;
+}
+
+/** 先读当前会话；storage.session 被清空时尝试从备份恢复并告知调用方是否为刚恢复的会话。 */
+async function ensurePageSession() {
+  const existing = await getSession();
+  if (existing) return { session: existing, recovered: false };
+  const recovered = await recoverPageSession();
+  return { session: recovered, recovered: Boolean(recovered) };
+}
+
+/**
+ * 浏览器启动时清理残留的会话备份：旧标签页的朗读条已随页面重载消失，
+ * 备份里含有页面正文，不应长期留在 storage.local；若页面恰好仍有朗读条则恢复为暂停态继续可用。
+ */
+export async function prunePageSessionBackup() {
+  try {
+    if (await getSession()) return;
+    const stored = await chrome.storage.local.get(PAGE_SESSION_BACKUP_KEY);
+    if (!stored || !stored[PAGE_SESSION_BACKUP_KEY]) return;
+    await recoverPageSession();
+  } catch (error) {
+    // 忽略
+  }
 }
 
 export async function getPageSession() {
@@ -698,7 +838,14 @@ export async function startInlineFromPanel(tabId = null) {
 
 export async function stopPageSession({ teardown = true, silent = false } = {}) {
   const session = await getSession();
-  if (!session) return;
+  if (!session) {
+    // 会话已不在内存 / session 存储里时，也把可能残留的本地备份清掉（明确停止 / 换页时）。
+    if (pageSession === null) {
+      lastPlayerState = null;
+      await chrome.storage.local.remove(PAGE_SESSION_BACKUP_KEY).catch(() => {});
+    }
+    return;
+  }
   const tabId = session.tabId;
   const signature = signatureForSession(session);
   pageSession = null;
@@ -717,11 +864,24 @@ export async function stopPageSession({ teardown = true, silent = false } = {}) 
 // 播放操作
 // ---------------------------------------------------------------------------
 async function dispatchPlayerOp(op, payload = {}) {
-  const session = await getSession();
+  const { session, recovered } = await ensurePageSession();
   if (!session) {
-    // 浏览器重启 / 扩展重载后 storage.session 可能已清空，但旧页面里的朗读条还在。
-    // 用 NO_SESSION 明确告诉朗读条会话已失效，避免它继续显示「正在朗读」。
-    return { ok: false, code: 'NO_SESSION', message: '原文朗读会话已结束，点击播放可重新开始。' };
+    // 只有备份也不存在 / 已过期 / 页面朗读条已失效时才判定会话真的结束。
+    return { ok: false, code: 'NO_SESSION', message: '原文朗读已结束，点击播放可重新开始。' };
+  }
+  if (recovered) {
+    // 会话因扩展重载 / 浏览器重启丢失、已按备份恢复到读到的位置：
+    // 原播放器已不在播放，这次点「暂停」（当时界面显示正在朗读）只做暂停状态校准，不突然外放。
+    const live = await queryOffscreenState();
+    const livePlaying = Boolean(live && live.active && live.sessionId === session.id && (live.playing || live.loading));
+    if (!livePlaying && (op === 'toggle' || op === 'pause')) {
+      recordDiag({
+        level: 'info', source: 'page', event: 'session_recovered_paused',
+        message: `会话恢复后保持暂停在第 ${session.currentIndex + 1} 个片段`,
+        data: { op, currentIndex: session.currentIndex }
+      });
+      return { ok: true, recovered: true, paused: true };
+    }
   }
 
   if (op === 'stop') {
@@ -867,7 +1027,7 @@ export async function handlePageRequest(message, sender) {
   }
 
   if (action === 'getState') {
-    const session = await getSession();
+    const { session } = await ensurePageSession();
     if (session && senderTabId !== null && session.tabId !== senderTabId) {
       return { ok: true, state: { active: false } };
     }
@@ -943,7 +1103,7 @@ export async function handlePageRequest(message, sender) {
 // Offscreen 状态回传
 // ---------------------------------------------------------------------------
 export async function handleOffscreenState(playerState) {
-  const session = await getSession();
+  const { session } = await ensurePageSession();
   if (!session || !playerState || playerState.sessionId !== session.id) return;
   if (playerState.error && (!lastPlayerState || lastPlayerState.error !== playerState.error)) {
     recordDiag({

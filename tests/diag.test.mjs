@@ -49,7 +49,7 @@ test('诊断日志：汇总与导出报告结构（屏蔽密钥）', () => {
   assert.equal(summary.lastError.event, 'audio_paused_drift');
   const report = buildDiagReport({
     entries,
-    meta: { version: '1.2.8', apiKey: 'sk-abcdefghijklmnop123456', note: 'ok' }
+    meta: { version: '1.2.9', apiKey: 'sk-abcdefghijklmnop123456', note: 'ok' }
   });
   assert.equal(report.app, 'shengyi');
   assert.equal(report.summary.total, 3);
