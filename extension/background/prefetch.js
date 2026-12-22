@@ -869,6 +869,23 @@ export async function handlePrefetchStart(payload) {
     if (typeof raw.url === 'string' && raw.url.trim()) existing.url = raw.url.trim().slice(0, 400);
     const nextBridge = String(raw.bridgeUrl || '').trim().replace(/\/+$/, '');
     if (nextBridge && nextBridge !== existing.bridgeUrl) existing.bridgeUrl = nextBridge;
+
+    let dirty = false;
+    // 同一内容的再次触发（重新开始朗读 / 跳到别的段落）：按焦点段落轮转剩余队列，
+    // 先合成当前段之后的，再回头补前面的。已完成 / 跳过 / 挂起状态保持不变。
+    if (typeof raw.focusKey === 'string' && raw.focusKey) {
+      const focusIndex = existing.items.findIndex((item) => item.key === raw.focusKey);
+      if (focusIndex > 0) {
+        existing.items = [...existing.items.slice(focusIndex), ...existing.items.slice(0, focusIndex)];
+        existing.itemsDirty = true;
+        existing.cursor = 0;
+        existing.urgent = [];
+        existing.updatedAt = Date.now();
+        dirty = true;
+      }
+    }
+
+    let resumed = false;
     if (existing.status === 'waiting') {
       // 同一内容的再次触发：手动点「立即重试」立刻开始下一轮；
       // 自动调度则保留正在进行的退避节奏，避免反复把 retryRound 归零、
@@ -881,11 +898,15 @@ export async function handlePrefetchStart(payload) {
         existing.retryAt = 0;
         existing.retryRound = 0;
         existing.updatedAt = Date.now();
-        await saveJob(existing);
-        broadcast(existing);
-        kick(existing);
+        resumed = true;
+        dirty = true;
       }
     }
+    if (dirty) {
+      await saveJob(existing);
+      broadcast(existing);
+    }
+    if (resumed || (dirty && existing.status === 'running')) kick(existing);
     return { ok: true, state: publicState(existing) };
   }
 

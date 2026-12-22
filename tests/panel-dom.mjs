@@ -181,9 +181,20 @@ async function run() {
   console.log('✓ 英语 AI 分析：重新分析更新缓存，改目标水平后重新生成新条目');
 
   // 缓存管理：站点识别页签展示画像与朗读稿，可逐条删除 / 清空全部
+  await chrome.storage.local.set({
+    vb_diag_log: [{ t: Date.now(), level: 'error', source: 'offscreen', event: 'audio_paused_drift', message: '状态显示正在朗读，但音频实际处于暂停' }]
+  });
   $('#open-settings').click();
   $('#tab-general').click();
   await check(() => $('#site-cache-info').textContent.includes('1 个站点'));
+  await check(() => $('#diag-info').textContent.includes('本地已记录 1 条'));
+  assert.match($('#diag-info').textContent, /异常 1/);
+  assert.ok($('#diag-export-btn'));
+  $('#diag-clear-btn').click();
+  await check(() => $('#diag-info').textContent.includes('尚未记录'));
+  const diagAfterClear = await chrome.storage.local.get('vb_diag_log');
+  assert.equal(diagAfterClear.vb_diag_log, undefined);
+  console.log('✓ 设置通用页：异常诊断日志计数与清空');
   $('#manage-site-cache-btn').click();
   await check(() => document.querySelectorAll('#cache-site-list .cache-row').length === 2);
   assert.equal($('#cache-tab-site-count').textContent, '2');

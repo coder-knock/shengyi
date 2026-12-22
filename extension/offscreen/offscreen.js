@@ -6,6 +6,7 @@ import {
   makeAudioStorageKey, getCachedAudio, putCachedAudio
 } from '../lib/audio-cache.js';
 import { clampRate, normalizeBridgeUrl, toEdgeRate, bridgeAddressSpace } from '../lib/settings.js';
+import { reportDiag } from '../lib/diag.js';
 
 const audio = new Audio();
 audio.preload = 'auto';
@@ -236,6 +237,11 @@ async function playIndex(index, autoPlay = true) {
     state.loading = false;
     state.playing = false;
     state.error = explainAudioError(error);
+    reportDiag({
+      level: 'error', source: 'offscreen', event: 'tts_fetch_failed',
+      message: String((error && error.message) || error),
+      data: { index: targetIndex, code: error && error.code, voice: state.voice, rate: state.rate }
+    });
     emit();
     return;
   }
@@ -265,6 +271,11 @@ async function playIndex(index, autoPlay = true) {
     state.error = error && error.name === 'NotAllowedError'
       ? '浏览器需要一次点击才能播放，请再点一次播放键'
       : `播放失败：${(error && error.message) || '未知错误'}`;
+    reportDiag({
+      level: 'error', source: 'offscreen', event: 'audio_play_failed',
+      message: `${(error && error.name) || 'Error'}: ${(error && error.message) || ''}`,
+      data: { index: targetIndex, readyState: audio.readyState, networkState: audio.networkState }
+    });
     emit();
   }
 }
@@ -313,6 +324,11 @@ async function togglePlayback() {
       state.error = error && error.name === 'NotAllowedError'
         ? '浏览器需要一次点击才能播放，请再点一次播放键'
         : `播放失败：${(error && error.message) || '未知错误'}`;
+      reportDiag({
+        level: 'warn', source: 'offscreen', event: 'audio_resume_play_failed',
+        message: `${(error && error.name) || 'Error'}: ${(error && error.message) || ''}`,
+        data: { index: state.currentIndex }
+      });
       emit();
     }
     return;
@@ -411,6 +427,7 @@ function loadSession(message) {
   releaseAudio();
   state.active = true;
   state.sessionId = String(session.sessionId || session.id || '');
+  startWatchdog();
   state.tabId = typeof session.tabId === 'number' ? session.tabId : null;
   state.chunks = Array.isArray(session.chunks) ? session.chunks.filter((chunk) => chunk && chunk.text) : [];
   state.voice = String(session.voice || '');
@@ -479,8 +496,105 @@ audio.addEventListener('error', () => {
   state.playing = false;
   state.loading = false;
   state.error = '音频播放失败，请重试';
+  reportDiag({
+    level: 'error', source: 'offscreen', event: 'audio_element_error',
+    message: audio.error ? `MediaError ${audio.error.code}: ${audio.error.message || ''}` : '音频元素错误',
+    data: { index: state.currentIndex, readyState: audio.readyState, networkState: audio.networkState }
+  });
   emit();
 });
+
+// ---------------------------------------------------------------------------
+// 播放健康检查（看门狗）
+// 捕获「界面显示正在朗读，但实际没有声音」的状态漂移，并尽量自愈：
+// 1) state.playing=true 但 audio.paused —— 系统 / 浏览器把媒体暂停了；
+// 2) 播放进度超过 12 秒不前进 —— 解码 / 缓冲卡住。
+// 每次异常都会记入诊断日志（设置 → 通用 → 导出诊断日志）。
+// ---------------------------------------------------------------------------
+const WATCHDOG_INTERVAL_MS = 2500;
+let watchdogTimer = null;
+let lastAdvanceAt = 0;
+let lastAdvanceTime = -1;
+let lastRecoveryAt = 0;
+
+function resetWatchdogState() {
+  lastAdvanceAt = 0;
+  lastAdvanceTime = -1;
+}
+
+function startWatchdog() {
+  if (watchdogTimer) return;
+  resetWatchdogState();
+  watchdogTimer = setInterval(runWatchdog, WATCHDOG_INTERVAL_MS);
+}
+
+function runWatchdog() {
+  if (!state.active) {
+    resetWatchdogState();
+    return;
+  }
+  if (!state.playing || state.loading || !audio.src) {
+    resetWatchdogState();
+    return;
+  }
+  const now = Date.now();
+  const time = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+
+  // 情况一：会话认为正在朗读，但音频被暂停（或未真正开始播放）
+  if (audio.paused && !audio.ended) {
+    resetWatchdogState();
+    reportDiag({
+      level: 'error', source: 'offscreen', event: 'audio_paused_drift',
+      message: '状态显示正在朗读，但音频实际处于暂停',
+      data: { index: state.currentIndex, readyState: audio.readyState, networkState: audio.networkState, duration: audio.duration }
+    });
+    if (now - lastRecoveryAt > 6000) {
+      lastRecoveryAt = now;
+      const token = state.audioToken;
+      audio.play().then(() => {
+        if (token === state.audioToken && state.active && state.playing) {
+          reportDiag({ level: 'info', source: 'offscreen', event: 'audio_resumed', message: '已自动恢复被暂停的音频' });
+        }
+      }).catch((error) => {
+        if (token !== state.audioToken || !state.active) return;
+        state.playing = false;
+        state.loading = false;
+        state.error = error && error.name === 'NotAllowedError'
+          ? '浏览器暂停了声音，请再点一次播放键'
+          : '声音意外中断，请再点一次播放键';
+        reportDiag({
+          level: 'error', source: 'offscreen', event: 'audio_resume_failed',
+          message: String((error && error.message) || error),
+          data: { index: state.currentIndex, name: error && error.name }
+        });
+        emit();
+      });
+    }
+    return;
+  }
+
+  // 情况二：播放进度不前进（卡缓冲 / 解码失败）
+  if (time > lastAdvanceTime + 0.01) {
+    lastAdvanceTime = time;
+    lastAdvanceAt = now;
+    return;
+  }
+  if (!lastAdvanceAt) {
+    lastAdvanceAt = now;
+    return;
+  }
+  if (now - lastAdvanceAt < 12000) return;
+  lastAdvanceAt = now;
+  reportDiag({
+    level: 'error', source: 'offscreen', event: 'audio_stall',
+    message: '音频进度超过 12 秒没有前进',
+    data: { index: state.currentIndex, currentTime: time, readyState: audio.readyState, networkState: audio.networkState }
+  });
+  if (now - lastRecoveryAt > 20000) {
+    lastRecoveryAt = now;
+    playIndex(state.currentIndex, true).catch(() => {});
+  }
+}
 
 // 消息入口
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -548,6 +662,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       state.error = explainAudioError(error);
       state.loading = false;
       state.playing = false;
+      reportDiag({
+        level: 'error', source: 'offscreen', event: 'control_failed',
+        message: String((error && error.message) || error),
+        data: { op: message.op, index: message.index, rate: message.rate, voice: message.voice }
+      });
       emit();
     });
     sendResponse({ ok: true });

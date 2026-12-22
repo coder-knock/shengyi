@@ -42,6 +42,9 @@ import {
   loadSiteProfiles, saveSiteProfiles, loadSiteCache, removeSiteCacheEntries,
   listSiteCacheEntries, siteLangLabel, segmentLabel
 } from '../lib/site-cache.js';
+import {
+  loadDiagEntries, clearDiagEntries, summarizeDiag, buildDiagReport
+} from '../lib/diag.js';
 
 // ---------------------------------------------------------------------------
 // 启动参数：settings=1 时只显示设置面板（供选项页 / 独立设置弹窗复用）；tabId 可绑定原网页
@@ -216,6 +219,9 @@ const refs = {
   cacheDeleteSelectedBtn: $('cache-delete-selected-btn'),
   siteCacheInfo: $('site-cache-info'),
   manageSiteCacheBtn: $('manage-site-cache-btn'),
+  diagInfo: $('diag-info'),
+  diagExportBtn: $('diag-export-btn'),
+  diagClearBtn: $('diag-clear-btn'),
   settingAutoRate: $('setting-auto-rate'),
   settingAutoPregen: $('setting-auto-pregen'),
   notionTokenInput: $('notion-token-input'),
@@ -1562,6 +1568,117 @@ async function updateSiteCacheInfo() {
       : '按站点记住语言识别、页面朗读稿与英语分析结果；设置未变时下次直接复用，不再重新生成。';
   } catch (error) {
     refs.siteCacheInfo.textContent = '按站点记住语言识别、页面朗读稿与英语分析结果';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 异常诊断与上报（本地诊断日志，一键导出）
+// ---------------------------------------------------------------------------
+function diagEnvironmentMeta() {
+  const s = state.settings || {};
+  let version = '';
+  try { version = chrome.runtime.getManifest().version; } catch (error) { /* 忽略 */ }
+  return {
+    version,
+    userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    platform: typeof navigator !== 'undefined' ? (navigator.platform || '') : '',
+    at: new Date().toISOString(),
+    settings: {
+      bridgeUrl: s.bridgeUrl || '',
+      provider: s.provider || '',
+      granularity: s.granularity || 'paragraph',
+      autoPregen: s.autoPregen !== false,
+      autoVoice: s.autoVoice !== false,
+      autoRateByLanguage: s.autoRateByLanguage !== false,
+      rate: s.rate,
+      voice: s.voice,
+      languageRates: s.languageRates || {},
+      languageVoices: s.languageVoices || {}
+    }
+  };
+}
+
+async function updateDiagInfo() {
+  if (!refs.diagInfo) return;
+  try {
+    const entries = await loadDiagEntries();
+    const summary = summarizeDiag(entries);
+    if (!summary.total) {
+      refs.diagInfo.textContent = '尚未记录诊断日志；异常会自动记录在本地（不出本机），可一键导出用于分析「显示正在朗读却没声音」等问题。';
+      return;
+    }
+    const last = summary.lastError && summary.lastError.event ? `，最近异常：${summary.lastError.event}` : '';
+    refs.diagInfo.textContent = `本地已记录 ${summary.total} 条（异常 ${summary.errors} · 警告 ${summary.warns}）${last}。日志不出本机，导出后可发给开发者分析。`;
+  } catch (error) {
+    refs.diagInfo.textContent = '诊断日志暂不可用。';
+  }
+}
+
+async function exportDiagnostics() {
+  try {
+    const entries = await loadDiagEntries();
+    let session = null;
+    let prefetch = null;
+    try {
+      const stored = await chrome.storage.session.get(['vbPageSession', 'vbPrefetchJob']);
+      const raw = stored && stored.vbPageSession;
+      if (raw) {
+        session = {
+          title: String(raw.title || '').slice(0, 80),
+          url: String(raw.url || '').slice(0, 200),
+          lang: raw.lang || '',
+          source: raw.source || '',
+          rate: raw.rate,
+          voice: raw.voice || '',
+          granularity: raw.granularity || '',
+          currentIndex: raw.currentIndex,
+          blocks: Array.isArray(raw.blocks) ? raw.blocks.length : 0,
+          playing: Boolean(raw.playing),
+          updatedAt: raw.updatedAt
+        };
+      }
+      const job = stored && stored.vbPrefetchJob;
+      if (job) {
+        prefetch = {
+          status: job.status || '',
+          done: job.done,
+          total: job.total,
+          retryRound: job.retryRound,
+          error: String(job.error || '').slice(0, 120)
+        };
+      }
+    } catch (error) {
+      // 会话信息读取失败不影响导出
+    }
+    const report = buildDiagReport({
+      entries,
+      meta: { ...diagEnvironmentMeta(), session, prefetch }
+    });
+    const text = JSON.stringify(report, null, 2);
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+    link.href = url;
+    link.download = `shengyi-diag-v${report.meta.version || '0'}-${stamp}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (error) { /* 忽略 */ } }, 5000);
+    state.diagLastExportAt = Date.now();
+    toast(`诊断日志已导出（${entries.length} 条）`, 'success');
+  } catch (error) {
+    toast('导出诊断日志失败，请重试', 'error');
+  }
+}
+
+async function clearDiagnostics() {
+  try {
+    await clearDiagEntries();
+    await updateDiagInfo();
+    toast('诊断日志已清空', 'success');
+  } catch (error) {
+    toast('清空诊断日志失败，请重试', 'error');
   }
 }
 
@@ -3135,6 +3252,7 @@ function fillSettingsForm() {
   updateCacheInfo();
   updateAudioCacheInfo();
   updateSiteCacheInfo();
+  updateDiagInfo();
   updateCatalogInfo();
 }
 
@@ -5550,6 +5668,8 @@ function bindEvents() {
   if (refs.manageTranslateCacheBtn) refs.manageTranslateCacheBtn.addEventListener('click', () => openCacheManager('translate'));
   if (refs.manageAudioCacheBtn) refs.manageAudioCacheBtn.addEventListener('click', () => openCacheManager('audio'));
   if (refs.manageSiteCacheBtn) refs.manageSiteCacheBtn.addEventListener('click', () => openCacheManager('site'));
+  if (refs.diagExportBtn) refs.diagExportBtn.addEventListener('click', exportDiagnostics);
+  if (refs.diagClearBtn) refs.diagClearBtn.addEventListener('click', clearDiagnostics);
   refs.cacheTabs.forEach((tab, index) => {
     if (!tab) return;
     const tabKind = tab.dataset.cacheTab || (tab.id === 'cache-tab-translate' ? 'translate' : 'audio');

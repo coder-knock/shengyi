@@ -15,6 +15,7 @@ import { makeAudioStorageKey } from '../lib/audio-cache.js';
 import {
   handlePrefetchStart, handlePrefetchStop, handlePrefetchBoost
 } from './prefetch.js';
+import { recordDiag } from '../lib/diag.js';
 
 const PAGE_SESSION_KEY = 'vbPageSession';
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
@@ -355,8 +356,15 @@ function syncedChunk(session, chunks, index) {
     : null;
 }
 
-/** Offscreen 文档被系统回收后（例如暂停超过 30 秒），用会话状态重建播放器再执行操作。 */
+/** Offscreen 文档被系统回收后（暂停超过 30 秒或后台重启），用会话状态重建播放器再执行操作。 */
 async function restoreOffscreen(session) {
+  recordDiag({
+    level: 'warn',
+    source: 'page',
+    event: 'offscreen_restore',
+    message: '后台播放器不在，已按会话状态重建（当前段不变）',
+    data: { tabId: session && session.tabId, currentIndex: session && session.currentIndex, rate: session && session.rate }
+  });
   const chunks = buildChunksForSession(session);
   const index = clampIndex(session.currentIndex, chunks.length);
   session.currentIndex = index;
@@ -394,11 +402,37 @@ function stringifyPrefetchKey(text, session) {
   return makeAudioStorageKey(text, session.voice, toEdgeRate(session.rate));
 }
 
+/**
+ * 后台预朗诵的起点 chunk：当前朗读位置所在段落的第一段 / 第一句。
+ * 逐句模式下 currentIndex 指向某一句，预朗诵也要从「这一段的开头」开始，
+ * 否则该段前面的句子会被排到整篇末尾才合成。
+ */
+export function prefetchFocusIndex(session, chunks) {
+  if (!Array.isArray(chunks) || !chunks.length) return 0;
+  const index = clampIndex(session && session.currentIndex, chunks.length);
+  const blockIndex = Number(chunks[index] && chunks[index].blockIndex) || 0;
+  const found = chunks.findIndex((chunk) => (Number(chunk && chunk.blockIndex) || 0) >= blockIndex);
+  return found < 0 ? 0 : found;
+}
+
+/**
+ * 后台预朗诵的文本顺序：从当前段落起向后 → 到末尾 → 再回到前面的段落。
+ * 边听边预存时，用户接下来要听的内容优先合成，前面已跳过的段落最后补齐。
+ */
+export function orderedPrefetchTexts(session, chunks) {
+  if (!Array.isArray(chunks) || !chunks.length) return [];
+  const start = prefetchFocusIndex(session, chunks);
+  return [...chunks.slice(start), ...chunks.slice(0, start)]
+    .map((chunk) => String((chunk && chunk.text) || ''))
+    .filter((text) => text.trim());
+}
+
 async function startPrefetchForPage(session, { source = 'auto' } = {}) {
   if (!session) return null;
   const chunks = buildChunksForSession(session);
   if (!chunks.length) return null;
   const signature = signatureForSession(session, chunks);
+  const focusChunk = chunks[prefetchFocusIndex(session, chunks)];
   let result = null;
   try {
     result = await handlePrefetchStart({
@@ -406,7 +440,10 @@ async function startPrefetchForPage(session, { source = 'auto' } = {}) {
       voice: session.voice,
       rate: session.rate,
       bridgeUrl: session.bridgeUrl,
-      texts: chunks.map((chunk) => chunk.text),
+      // 全网页朗读：从当前段落开始预热，先往后生成，再回头补前面的段落。
+      texts: orderedPrefetchTexts(session, chunks),
+      // 同签名任务已在运行时，按这个 key 轮转剩余队列（重新开始 / 跳到别段也即时生效）。
+      focusKey: focusChunk ? stringifyPrefetchKey(focusChunk.text, session) : '',
       source,
       tabId: session.tabId,
       site: session.site || '',
@@ -610,11 +647,20 @@ export async function startInlineReading(tab, { preferSelection = true } = {}) {
       autoPlay: true
     });
   } catch (error) {
+    recordDiag({
+      level: 'error', source: 'page', event: 'offscreen_load_failed',
+      message: String((error && error.message) || error), data: { startIndex, total: chunks.length }
+    });
     lastPlayerState = { ...lastPlayerState, loading: false, playing: false, error: '后台播放器启动失败，请重试' };
     await sendTab(tabId, { type: 'VB_PAGE_STATE', state: combinedState(session) });
     return { ok: false, reason: 'OFFSCREEN_FAILED', message: '后台播放器启动失败，请重试。' };
   }
 
+  recordDiag({
+    level: 'info', source: 'page', event: 'session_start',
+    message: `原文朗读开始：第 ${(startIndex + 1)}/${chunks.length} ${granularity === 'sentence' ? '句' : '段'}`,
+    data: { lang, voice, rate, granularity, startIndex, total: chunks.length, source: session.source }
+  });
   if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
 
   // 通知已打开的侧边栏暂停自身播放，避免两个声音同时响。
@@ -686,6 +732,10 @@ async function dispatchPlayerOp(op, payload = {}) {
     if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
     await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'seek', index: target, autoplay: true });
     boostNextForSession(session, target).catch(() => {});
+    // 跳到某一段开始：预朗诵也从这一段起向后优先，再补前面的段落。
+    loadSettings().then((settings) => {
+      if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
+    }).catch(() => {});
     return { ok: true, index: target };
   }
 
@@ -758,6 +808,9 @@ async function dispatchPlayerOp(op, payload = {}) {
     if (!(await hasOffscreenDocument())) await restoreOffscreen(session);
     await sendOffscreen({ type: 'VB_OFFSCREEN_CONTROL', op: 'seek', index: target, autoplay: Boolean(payload.autoplay) });
     boostNextForSession(session, target).catch(() => {});
+    loadSettings().then((settings) => {
+      if (settings.autoPregen) startPrefetchForPage(session, { source: 'auto' }).catch(() => {});
+    }).catch(() => {});
     return { ok: true };
   }
 
@@ -774,8 +827,28 @@ export async function handlePageRequest(message, sender) {
 
   if (action === 'player') {
     try {
-      return await dispatchPlayerOp(message.op, message);
+      const result = await dispatchPlayerOp(message.op, message);
+      if (result && result.ok === false) {
+        recordDiag({
+          level: 'warn', source: 'page', event: 'player_op_failed',
+          message: String(result.message || ''), data: { op: message.op }
+        });
+      } else if (['toggle', 'play', 'pause', 'startFromBlock', 'seek', 'prev', 'next', 'stop'].includes(message.op)) {
+        recordDiag({
+          level: 'info', source: 'page', event: 'player_op',
+          data: {
+            op: message.op,
+            index: Number.isInteger(message.index) ? message.index : undefined,
+            blockIndex: Number.isInteger(message.blockIndex) ? message.blockIndex : undefined
+          }
+        });
+      }
+      return result;
     } catch (error) {
+      recordDiag({
+        level: 'error', source: 'page', event: 'player_op_exception',
+        message: String((error && error.message) || error), data: { op: message.op }
+      });
       return { ok: false, message: (error && error.message) || '播放操作失败，请重试。' };
     }
   }
@@ -840,6 +913,12 @@ export async function handlePageRequest(message, sender) {
 export async function handleOffscreenState(playerState) {
   const session = await getSession();
   if (!session || !playerState || playerState.sessionId !== session.id) return;
+  if (playerState.error && (!lastPlayerState || lastPlayerState.error !== playerState.error)) {
+    recordDiag({
+      level: 'error', source: 'page', event: 'player_error',
+      message: String(playerState.error), data: { index: playerState.currentIndex, loading: Boolean(playerState.loading), playing: Boolean(playerState.playing) }
+    });
+  }
   lastPlayerState = playerState;
   const previousIndex = session.currentIndex;
   const previousPlaying = session.playing;

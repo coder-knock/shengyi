@@ -330,8 +330,28 @@
     }
   }
 
+  function reportPageDiag(level, event, message = '', data) {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id) return;
+      const result = chrome.runtime.sendMessage({
+        type: 'VB_DIAG_LOG',
+        entry: { t: Date.now(), level, source: 'page-reader', event, message, data }
+      });
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch (error) {
+      // 扩展上下文失效时忽略
+    }
+  }
+
   function requestPlayer(op, payload = {}) {
-    return sendMessage({ type: 'VB_PAGE_REQUEST', action: 'player', op, ...payload });
+    return sendMessage({ type: 'VB_PAGE_REQUEST', action: 'player', op, ...payload }).then((result) => {
+      if (!result || result.ok === false) {
+        const message = (result && result.message) || '后台没有响应，请稍后重试';
+        reportPageDiag('warn', 'player_request_failed', message, { op });
+        showUiError(message);
+      }
+      return result;
+    });
   }
 
   function compactOf(text) {

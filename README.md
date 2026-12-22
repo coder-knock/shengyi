@@ -113,7 +113,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 - **网页朗读条**：播放 / 暂停、上一句 / 下一句、进度条跳转、「按段 / 逐句」切换、语速、音色、预朗诵进度，以及「选段」「设置」「侧栏」「收起」「结束」。收起后变成小胶囊，不挡正文。
 - **选择从哪一段开始**：① 直接点击原文任意段落，即从该段开始朗读（拖选文字、点击链接 / 按钮不会误触发）；② 点朗读条「选段」在段落列表中挑选（带编号与预览）；逐句模式下会从该段第一句开始。
 - **原文标注**：当前段 / 当前句用青色高亮并自动滚到视野内；读过的内容保留很淡的标记，不修改网页正文 DOM。
-- **后台分段预朗诵**：开始原文朗读或加载素材后，自动在后台按小批次把整篇语音合成到本机缓存；关闭侧栏、切到别的标签页、收起朗读条都会继续。偶发网络 / 朗读服务波动会自动重试（单段 3 次 + 整批 5 轮等待恢复），不再轻易显示「预存中断」。
+- **后台分段预朗诵**：开始原文朗读或加载素材后，自动在后台按小批次把整篇语音合成到本机缓存；**原文朗读从当前段落起向后优先生成，再回头补前面的段落**（跳到别的段落/拖动进度也会即时重排）；关闭侧栏、切到别的标签页、收起朗读条都会继续。偶发网络 / 朗读服务波动会自动重试（单段 3 次 + 整批 5 轮等待恢复），不再轻易显示「预存中断」。
 - **右侧栏（翻译 / 设置 / 摘抄）**：
   - 网页朗读条点「侧栏」，或右键页面选「声译：打开侧边栏（翻译 / 设置 / 摘抄）」；
   - 侧边栏里可「提取本页 / 读选中 / 粘贴」，点「一键翻译」在「对照 / 仅译文 / 仅原文」间切换，并用「读原文 / 读译文」切换朗读语言；
@@ -262,6 +262,15 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 - **设置弹窗保存不会误伤**：弹窗里没有的项（朗读粒度、目标语言）在保存时原样保留。
 - 实测：在 A 站把语速改成 1.40×、音色改成云希、切到逐句，再到 B 站点朗读——朗读条直接是 1.40× / 云希 / 逐句。
 
+### 4.7 异常诊断与上报（本地日志）
+
+遇到「朗读条显示正在朗读却没声音」「点了按钮没反应」这类偶发问题时，扩展会自动记录关键事件到本机诊断日志（`chrome.storage.local` 的 `vb_diag_log`，环形最多 300 条），不需要复现整个过程：
+
+- **自动记录**：原文朗读开始（语言 / 音色 / 语速 / 起播段）、播放操作与失败、Offscreen 语音合成 / 播放失败、控制指令异常、扩展安装 / 更新；
+- **状态漂移看门狗**：Offscreen 每 2.5 秒核对一次「状态是否在播」与音频实际状态——若显示正在朗读但音频被暂停（`audio_paused_drift`），会自动尝试恢复并在失败时给出「请再点一次播放键」提示；若播放进度超过 12 秒不前进（`audio_stall`），会记录并重试当前段；
+- **入口**：设置 → 通用 → 「异常诊断与上报」显示已记录条数与异常数；点「导出诊断日志」下载 JSON（含扩展版本、环境、当前原文朗读 / 预朗诵摘要与全部日志），点「清空」清除记录；
+- **隐私**：日志只保存在本机、不自动联网；不记录页面正文 / 朗读文本，自动屏蔽 `sk-`、`ntn_`、`ghp_`、`Bearer` 等密钥格式。
+
 ## 5. 翻译引擎与扩展大模型
 
 | 方式 | 是否需要配置 | 特点 |
@@ -343,7 +352,7 @@ SHENGYI_TTS_PROXY=http://127.0.0.1:7890 ./dist/shengyi-tts-bridge   # 环境变�
 | `options_ui`（manifest） | 扩展选项页 `options/options.html`，重定向到独立设置窗口模式 `sidepanel.html?settings=1` |
 
 - **不常驻内容脚本**：`content/extractor.js` 与 `content/page-reader.js` 只在点击工具栏 / 右键「在原文中朗读并标注」时注入；提取脚本只读，标注层只添加一个 Shadow DOM 朗读条并通过 CSS Custom Highlight API 着色，不修改网页正文 DOM。
-- **本地存储**：`chrome.storage.local` 保存设置（API Key、Notion Token 只在本机，不同步）、翻译缓存、音色目录；IndexedDB `shengyi-audio-v1` 保存朗读音频（最多 500 条 / 60 MB）；`chrome.storage.session` 暂存一次性动作、后台预朗诵任务与原文朗读会话（便于 Service Worker / Offscreen 恢复）；`chrome.storage.local` 的 `vb_english_history` 保存英语学习历史（最近 600 个词 / 短语）。没有统计 SDK，不后台采集。
+- **本地存储**：`chrome.storage.local` 保存设置（API Key、Notion Token 只在本机，不同步）、翻译缓存、音色目录；IndexedDB `shengyi-audio-v1` 保存朗读音频（最多 500 条 / 60 MB）；`chrome.storage.session` 暂存一次性动作、后台预朗诵任务与原文朗读会话（便于 Service Worker / Offscreen 恢复）；`chrome.storage.local` 的 `vb_english_history` 保存英语学习历史（最近 600 个词 / 短语）。`vb_diag_log` 保存最近的异常诊断日志（最多 300 条，仅本机、按需手动导出）；没有统计 SDK，不后台采集。
 - **数据去向**：朗读文本只发给本机语音桥并转发至微软 Edge 朗读服务；翻译文本只发给所选翻译引擎；摘抄文本、备注、来源链接与（勾选时的）音频只发往 `api.notion.com`。不勾选附语音时不会上传音频。
 - **语音桥**：只监听 `127.0.0.1`，校验 Host 为回环地址、Origin 仅允许 `chrome-extension://`，拒绝所有网页来源；限制请求体（32 KB）与参数格式；无文件读写或任意 URL 代理。同时合成上限 4 路、同一段文本并发合并为一次合成，单连接读取超时 20 秒。未设配对码，对本机其它程序不设防；如需只允许自己的扩展，可启动前设置环境变量 `SHENGYI_ALLOWED_EXTENSIONS=<扩展ID>`（多个用逗号分隔），未设置时保持「任意扩展可调用」的兼容行为。
 - **内容安全**：网页文本、译文、Notion 返回内容都经 `textContent` 写入；链接仅使用已知的 Notion 返回 URL / 当前页面 URL；扩展页 CSP 仅允许本地脚本。
@@ -382,7 +391,7 @@ shengyi/
 │   ├── pyproject.toml              # uv 依赖声明（运行时 + dev 工具链）
 │   └── shengyi-tts-bridge.spec     # PyInstaller 打包规则（收集 CA 证书、aiohttp 子模块）
 ├── scripts/                        # start-bridge / build-bridge / build-preview / package / build-site / publish-wiki / verify-bridge
-├── tests/                          # run-tests.mjs（57 项）/ site-cache.test.mjs 等 27 项 / test_bridge.py（33 项）/ panel-dom 与 site-reuse-panel 面板验收 / fixtures
+├── tests/                          # run-tests.mjs（58 项）/ site-cache.test.mjs / diag.test.mjs 等 29 项 / test_bridge.py（33 项）/ panel-dom 与 site-reuse-panel 面板验收 / fixtures
 ├── .github/                        # CI 工作流、Issue / PR 模板、SECURITY
 ├── LICENSE                         # MIT 协议
 ├── CONTRIBUTING.md                 # 贡献指南（分支 / 提交规范 / PR 流程 / 测试写法）
@@ -405,7 +414,7 @@ shengyi/
 本扩展不需要构建，改完文件后在 `chrome://extensions` 点刷新即可。
 
 ```bash
-npm run test:all          # 全部测试：57 项逻辑 + 2 项品牌 + 27 项模块测试 + 33 项语音桥
+npm run test:all          # 全部测试：58 项逻辑 + 2 项品牌 + 29 项模块测试 + 33 项语音桥
 npm run test:panel        # 面板 DOM 验收：缓存管理的站点/AI 分析 / 英语分析复用 / 站点识别复用
 npm run test:recovery     # 预朗诵重试与恢复的端到端验收（假语音桥驱动真实状态机）
 npm run test:recovery:chrome  # 同上，但在真实 Chrome 里跑（需 CHROME_PATH 指向 Chrome）
@@ -441,7 +450,7 @@ bash scripts/package.sh
   - 英语词卡（预览 Mock，真实 AI / Notion 请求结构）：带入英文段落（289 字，非中文）→ AI 返回 2 个短语 + 3 个单词共 5 张卡（新词 5）；第二次分析基于历史变为「复习 5」；未配置词卡库时提示并自动打开「设置 → Notion」；新建「声译词卡」库后保存 5 张卡成功，请求属性含 15 个字段（词卡 / 类型 / 释义 / 音标 / 词性 / 例句 / AI 解析 / 级别 / 状态 / 来源 / 来源链接 / 首次遇到 / 最近出现 / 出现次数 / 复习检查），正文子块为 `quote, paragraph, bulleted_list_item, heading_3, to_do × 3`；历史更新为「学习中 5」。
   - 缓存管理回归：预览端到端生成 13 条语音与 13 条翻译缓存；语音缓存按音色筛选、搜索「耳朵」得到 2 条、勾选删除 1 条后列表与计数同步减为 12，并提示「已删除 1 条语音缓存」；翻译缓存切换到翻译页签后显示译文 / 原文 / 语言 / 引擎，删除 1 条后设置摘要同步更新；「清空本类全部」进入二次确认并在切页签时自动复位；关闭缓存弹窗后设置弹窗仍保持打开。
   - 既有回归：语音服务检查在线（Edge TTS 7.4.2）；真实播放中英文 Edge TTS、真实 MyMemory 翻译、Notion 模拟保存、设置 4 标签与摘抄弹窗均无控制台错误。
-- **预览 Mock 端到端**：后台分段预朗诵写入真实 IndexedDB；逐句切换、句级高亮、播放/暂停、刷新后「直接播放」与离线直读均通过；`node tests/run-tests.mjs` 57 项、`node --test tests/*.test.mjs` 27 项（含站点识别缓存与 AI 分析缓存）、`python3 tests/test_bridge.py` 33 项通过；面板 DOM 验收 `node tests/panel-dom.mjs` 与站点复用验收 `node tests/site-reuse-panel.mjs` 通过（站点画像 / 页面朗读稿复用、沿用记住的语言段、手动提取强制刷新、英语分析复用 / 重新分析、缓存管理四页签删除与清空）；预朗诵恢复验收 `node scripts/verify-prefetch-recovery.mjs` 通过（桥离线不判死 / 桥恢复自动继续 / 坏片段复活重试）。
+- **预览 Mock 端到端**：后台分段预朗诵写入真实 IndexedDB；逐句切换、句级高亮、播放/暂停、刷新后「直接播放」与离线直读均通过；`node tests/run-tests.mjs` 58 项、`node --test tests/*.test.mjs` 29 项（含站点识别缓存、AI 分析缓存与诊断日志）、`python3 tests/test_bridge.py` 33 项通过；面板 DOM 验收 `node tests/panel-dom.mjs` 与站点复用验收 `node tests/site-reuse-panel.mjs` 通过（站点画像 / 页面朗读稿复用、沿用记住的语言段、手动提取强制刷新、英语分析复用 / 重新分析、缓存管理四页签删除与清空）；预朗诵恢复验收 `node scripts/verify-prefetch-recovery.mjs` 通过（桥离线不判死 / 桥恢复自动继续 / 坏片段复活重试）。
 - **正文提取**：四个 fixture 与示例文章在真实 Chrome DOM 中全部符合预期。
 - **语音桥**：真实 Edge TTS 单段耗时随网络波动（实测约 1–13 秒），后台预朗诵、预取与并发去重可显著降低等待。
 

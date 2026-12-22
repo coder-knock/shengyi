@@ -126,6 +126,7 @@
 |  | `vb_english_analysis_cache` | `{ version, entries: { key: { textPreview, level, model, baseUrl, source, analysis: { phrases, words }, savedAt } } }`，最多 40 条 / 30 天；key 含文本指纹 + 模型 / 接口 / 水平 / 提示词版本 | Sidepanel / 英语词卡 |
 |  | `vb_site_profiles` | `{ version, sites: { host: { host, name, lang, summary: { zh, en }, filter, version, updatedAt } } }`，最多 150 个站点；站点语言识别画像 + 记住的同语言段 | Sidepanel |
 |  | `vb_site_materials` | `{ version, pages: { url: { url, host, site, title, blocks, truncated, chars, savedAt, version } } }`，最多 40 篇 / 约 12 万字 / 24 小时过期 | Sidepanel |
+|  | `vb_diag_log` | 异常诊断日志环形数组（最多 300 条：`{ t, level, source, event, message?, data? }`；自动屏蔽 `sk-` / `ntn_` / `ghp_` 等密钥格式，不记录正文） | SW / Sidepanel / Offscreen / Page |
 | `chrome.storage.session` | `vbPendingAction` | 一次性动作（右键 / 图标） | SW / Sidepanel |
 |  | `vbPrefetchJob` | 预朗诵任务进度（completed、skipped、deferred、revived、skipNotes、failCounts、urgent、cursor、retryRound、retryAt、lastSuccessAt…），**不含片段文本** | SW |
 |  | `vbPrefetchItems` | 预朗诵片段列表 `{ id, items }`，仅在创建任务时写一次 | SW |
@@ -193,12 +194,21 @@
 - 历史更新：分析时 `recordAnalysisInHistory()` 增加出现次数；保存后 `recordCardsSaved()` 增加 `cardCount` 并把非已掌握词标记为 `learning`。
 - 详细方法学依据与 Notion 使用建议见 [`docs/ENGLISH_LEARNING.md`](ENGLISH_LEARNING.md)。
 
+### 异常诊断与播放看门狗
+
+- **本地诊断日志（`lib/diag.js`）**：`chrome.storage.local` 键 `vb_diag_log` 保存最近 300 条关键事件与异常（环形覆盖）。SW、Offscreen、Sidepanel 用 `recordDiag()` 批量写入（error 级立即落盘）；内容脚本经 `VB_DIAG_LOG` 消息交给 SW 统一落盘；`normalizeDiagEntry()` 会截断超长消息并屏蔽 `sk-` / `ntn_` / `ghp_` / `Bearer` 等密钥格式。日志只在本机，设置 → 通用 → 「异常诊断与上报」可查看计数、导出 JSON（含扩展版本、环境、当前原文朗读会话摘要、预朗诵进度摘要）或清空。
+- **记录点**：扩展安装 / 更新 / 启动；原文朗读开始（语言、音色、语速、粒度、起始索引、来源）；播放指令（`player_op`）及失败 / 异常；Offscreen 恢复；播放器上报的 `error`；Offscreen 合成、播放、音频错误、控制指令异常；页面侧消息失败。
+- **播放看门狗（offscreen.js，每 2.5 秒）**：会话 `playing=true` 且非 loading 时核对真实音频：
+  - `audio.paused` 但状态在播（系统 / 浏览器暂停了媒体）→ 记录 `audio_paused_drift`，自动 `audio.play()` 恢复（记录 `audio_resumed`）；失败则停下并提示“请再点一次播放键”（`audio_resume_failed`）。
+  - 播放进度超过 12 秒未前进（解码 / 缓冲卡住）→ 记录 `audio_stall`，间隔 ≥20 秒时重载当前段重试。
+  - 页面朗读条在扩展更新 / 重载后若上下文失效，`sendMessage` 失败会触发 `handleDeadContext()` 移除僵尸条并提示刷新页面。
+
 ## 8. 权限、安全与测试
 
 - 权限：`sidePanel`、`storage`、`scripting`、`tabs`、`contextMenus`、`offscreen`、`alarms`；`host_permissions: <all_urls>` 用于页面提取与本地语音桥 / 翻译 / Notion 请求。
 - 本地语音桥只监听 `127.0.0.1`，校验 `Host` 为回环地址且 `Origin` 为 `chrome-extension://`（或无 Origin 的本机工具），拒绝网页来源；限制请求体、文本长度与参数格式。
 - 所有来自网页 / AI / Notion 的文本通过 `textContent` 写入；链接只使用已知的 Notion 返回 URL 或当前页面 URL；扩展页 CSP 仅允许本地脚本。
-- 自动化验证：`node tests/run-tests.mjs`（57 项，含纯逻辑、英语分析 / 历史、词卡块、预朗诵重试策略、右键菜单选区判定、原文朗读会话设置合并）、`python3 tests/test_bridge.py`（33 项）、`node scripts/verify-prefetch-recovery.mjs`（预朗诵重试与恢复的端到端验收：用可切换状态的假语音桥驱动真实后台状态机，验证「桥离线 → 持续退避不被判死」「桥恢复 → 自动继续合成」「坏片段挂起 → 恢复后复活重试」）；真实 Chrome for Testing 加载扩展验证原文朗读 / 选段 / 逐句 / 后台预朗诵 / 设置窗口 / 缓存管理（见 `README.md` 第 9 节）。
+- 自动化验证：`node tests/run-tests.mjs`（58 项，含纯逻辑、英语分析 / 历史、词卡块、预朗诵重试策略与当前段落起播顺序、右键菜单选区判定、原文朗读会话设置合并）、`node --test tests/*.test.mjs`（29 项，含站点缓存、AI 分析缓存与诊断日志去敏 / 环形上限 / 报告结构）、`python3 tests/test_bridge.py`（33 项）、`node scripts/verify-prefetch-recovery.mjs`（预朗诵重试与恢复的端到端验收：用可切换状态的假语音桥驱动真实后台状态机，验证「桥离线 → 持续退避不被判死」「桥恢复 → 自动继续合成」「坏片段挂起 → 恢复后复活重试」）；真实 Chrome for Testing 加载扩展验证原文朗读 / 选段 / 逐句 / 后台预朗诵 / 设置窗口 / 缓存管理（见 `README.md` 第 9 节）。
 
 ## 9. 修改架构图
 

@@ -26,7 +26,9 @@ import {
   isRetryablePrefetchError, isPermanentPrefetchError, isSystemicPrefetchError,
   prefetchBackoffMs, prefetchWaitingDelayMs, prefetchWaitingMaxRounds, planBatchOutcome
 } from '../extension/background/prefetch.js';
-import { menuPrefersSelection, sessionSpeechForSettings } from '../extension/background/page-session.js';
+import {
+  menuPrefersSelection, sessionSpeechForSettings, prefetchFocusIndex, orderedPrefetchTexts
+} from '../extension/background/page-session.js';
 
 async function closeMockServer(server) {
   await new Promise((resolve, reject) => {
@@ -1178,6 +1180,28 @@ await test('原文朗读会话：设置变化时按当前语种重新取分语�
   const kept = sessionSpeechForSettings(enSession, manual);
   assert.equal(kept.rate, 1);
   assert.equal(kept.voice, 'en-US-AriaNeural');
+});
+
+await test('原文朗读预朗诵顺序：从当前段落起向后优先，再补前面的段落', () => {
+  const chunks = [
+    { text: 'A1', blockIndex: 0 },
+    { text: 'A2', blockIndex: 0 },
+    { text: 'B1', blockIndex: 1 },
+    { text: 'B2', blockIndex: 1 },
+    { text: 'C1', blockIndex: 2 },
+    { text: 'C2', blockIndex: 2 }
+  ];
+  // 逐句模式下当前停在第 2 段第 2 句 → 预朗诵仍从第 2 段开头（B1）起，先向后（C 段）再回头补 A 段
+  assert.equal(prefetchFocusIndex({ currentIndex: 3 }, chunks), 2);
+  assert.deepEqual(orderedPrefetchTexts({ currentIndex: 3 }, chunks), ['B1', 'B2', 'C1', 'C2', 'A1', 'A2']);
+  // 当前正好在第 1 段：保持原顺序
+  assert.deepEqual(orderedPrefetchTexts({ currentIndex: 0 }, chunks), ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+  // 当前在最末段：只补前面的段落
+  assert.deepEqual(orderedPrefetchTexts({ currentIndex: 5 }, chunks), ['C1', 'C2', 'A1', 'A2', 'B1', 'B2']);
+  // 越界与空输入容错
+  assert.equal(prefetchFocusIndex({ currentIndex: 99 }, chunks), 4);
+  assert.equal(prefetchFocusIndex(null, chunks), 0);
+  assert.deepEqual(orderedPrefetchTexts({ currentIndex: 0 }, []), []);
 });
 
 console.log(`\n结果：${passed} 项通过，${failures.length} 项失败`);

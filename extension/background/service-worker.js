@@ -12,6 +12,7 @@ import {
   startInlineReading, startInlineFromPanel, stopPageSession, handlePageRequest, handleOffscreenState,
   getPageSession, initPageSessionHost, isRestrictedUrl, menuPrefersSelection
 } from './page-session.js';
+import { recordDiag } from '../lib/diag.js';
 
 const MENU_READ = 'vb-read-selection';
 const MENU_TRANSLATE = 'vb-translate-selection';
@@ -162,6 +163,13 @@ function ensureContextMenus() {
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
+  recordDiag({
+    level: 'info',
+    source: 'sw',
+    event: 'installed',
+    message: `扩展${details && details.reason === 'update' ? '更新' : '安装'}：v${chrome.runtime.getManifest().version}`,
+    data: { reason: details && details.reason, previousVersion: details && details.previousVersion }
+  });
   try {
     await configureSidePanel();
   } catch (error) {
@@ -180,6 +188,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  recordDiag({ level: 'info', source: 'sw', event: 'startup', message: `浏览器启动，扩展 v${chrome.runtime.getManifest().version}` });
   try {
     await configureSidePanel();
   } catch (error) {
@@ -238,6 +247,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'VB_PING') {
     sendResponse({ ok: true, version: chrome.runtime.getManifest().version });
+    return false;
+  }
+
+  // 内容脚本 / Offscreen 上报的诊断日志：由 Service Worker 统一合并写入 storage.local。
+  if (message.type === 'VB_DIAG_LOG') {
+    recordDiag(message.entry);
+    sendResponse({ ok: true });
     return false;
   }
 
