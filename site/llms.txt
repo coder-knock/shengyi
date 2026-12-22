@@ -3,8 +3,8 @@
 > 声译（拿客声译）是一款 Manifest V3 Chrome 扩展：在网页原文里朗读并高亮当前段落 / 句子，Edge TTS 自然音色与语速可调，支持后台分段预朗诵、逐句朗读、一键翻译（内置 / 免费在线 / 任意 OpenAI 兼容大模型），并能把好词好句与生词卡摘进 Notion。
 
 - 官网：https://shengyi.coderknock.com
-- 扩展包：https://shengyi.coderknock.com/download/shengyi-extension-1.2.9.zip
-- 完整工程包（含本地语音桥、文档与测试）：https://shengyi.coderknock.com/download/shengyi-complete-1.2.9.zip
+- 扩展包：https://shengyi.coderknock.com/download/shengyi-extension-1.2.10.zip
+- 完整工程包（含本地语音桥、文档与测试）：https://shengyi.coderknock.com/download/shengyi-complete-1.2.10.zip
 
 ## 核心能力
 

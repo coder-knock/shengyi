@@ -1217,6 +1217,31 @@ await test('原文朗读朗读条：会话失效时会清除假播放态并可�
   assert.match(page, /if \(sessionLost\)\s*\{[\s\S]{0,80}restartReading\(currentBlockIndex\(\)\)/);
 });
 
+await test('原文朗读播放：滚动 / 系统外部暂停时自动续播，失败则同步已暂停，不留在假播放态', async () => {
+  const { readFileSync } = await import('node:fs');
+  const off = readFileSync('extension/offscreen/offscreen.js', 'utf8');
+  const page = readFileSync('extension/content/page-reader.js', 'utf8');
+  // 外部暂停（pause 事件且状态仍为 playing/loading=false）→ 自动续播；失败或风暴 → 同步 paused + 提示
+  assert.match(off, /audio\.addEventListener\('pause',[\s\S]{0,220}handleExternalPause\(/);
+  assert.match(off, /function handleExternalPause[\s\S]{0,260}state\.active \|\| state\.loading \|\| !state\.playing/);
+  assert.match(off, /event:\s*'audio_paused_external'/);
+  assert.match(off, /event:\s*'audio_resumed_external'/);
+  assert.match(off, /event:\s*'audio_resume_external_failed'[\s\S]{0,500}emit\(\)/);
+  assert.match(off, /event:\s*'audio_pause_storm'/);
+  // 状态漂移：ended 卡住要续读下一段；AbortError 必须 emit，不能静默停在「正在朗读」
+  assert.match(off, /event:\s*'audio_ended_stall'[\s\S]{0,220}playIndex\(state\.currentIndex \+ 1, true\)/);
+  const abortBranches = off.match(/error\.name === 'AbortError'\)\s*\{[\s\S]{0,240}/g) || [];
+  assert.ok(abortBranches.length >= 2, '应处理 playIndex 与 togglePlayback 的 AbortError');
+  abortBranches.forEach((block) => assert.match(block, /emit\(\)/, 'AbortError 分支必须同步状态给朗读条'));
+  // 滚动页面：图标用缓存坐标轻量定位（滚动帧不再逐段做 Range 布局测量）；滚动中的误触点击不跳段
+  const positionFn = page.match(/function positionBlockIcons\(\)[\s\S]*?\n  \}/);
+  assert.ok(positionFn, '缺少 positionBlockIcons');
+  assert.ok(!/blockFirstLineRect\(/.test(positionFn[0]), '滚动定位不应逐段强制测量布局');
+  assert.match(page, /function measureIconPositions\(\)[\s\S]{0,900}iconPositions = positions/);
+  assert.match(page, /function onReaderScroll\(\)[\s\S]{0,120}lastScrollAt = Date\.now\(\)/);
+  assert.match(page, /Date\.now\(\) - lastScrollAt < 300/);
+});
+
 await test('原文朗读预朗诵顺序：从当前段落起向后优先，再补前面的段落', () => {
   const chunks = [
     { text: 'A1', blockIndex: 0 },

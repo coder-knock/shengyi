@@ -1,4 +1,4 @@
-# 声译 v1.2.9 · 架构文档
+# 声译 v1.2.10 · 架构文档
 
 > 本文档与 `docs/diagrams/shengyi-architecture.drawio` 保持同步。图中所有架构图均由 draw.io 绘制并导出为 PNG（非文本图）；修改图后请重新导出并覆盖 `docs/diagrams/*.png`。
 
@@ -54,7 +54,7 @@
 
 - `settings.granularity`（`paragraph` / `sentence`）驱动 `buildReadingChunks()`：逐句模式每句一个片段（超过 220 字符再按标点切分，片段共享 `sentenceIndex`），回到当前段落的 `blockIndex` 位置重建队列。
 - 选段起播有两条路径：
-  1. **段落前的播放小图标**：`content/page-reader.js` 维护一个独立的 Shadow DOM 覆盖层（`#shengyi-block-icons`），为每个能在页面上定位的段落生成一个圆形播放键；用段落首行 `Range` 的矩形按文档坐标绝对定位，滚动 / 缩放时用 `requestAnimationFrame` 节流重算，离视口较远的段落先隐藏。点击发送 `VB_PAGE_REQUEST { action:'player', op:'startFromBlock', blockIndex }`；当前朗读中的段落标记为 `is-current`（声波图标）。
+  1. **段落前的播放小图标**：`content/page-reader.js` 维护一个独立的 Shadow DOM 覆盖层（`#shengyi-block-icons`），为每个能在页面上定位的段落生成一个圆形播放键；用段落首行 `Range` 的矩形按文档坐标绝对定位（`measureIconPositions()` 只在排版变化时测量一次并缓存，滚动时仅按缓存坐标判断视口附近显隐，不再逐段强制布局），缩放 / 字体与延迟图片加载后重新测量，离视口较远的段落先隐藏。点击发送 `VB_PAGE_REQUEST { action:'player', op:'startFromBlock', blockIndex }`（滚动后 300ms 内的误触点击忽略，不打断当前朗读）；当前朗读中的段落标记为 `is-current`（声波图标）。
   2. 原文任意段落点击：`onReaderPageClick` 用 `caretRangeFromPoint` 把点击位置换算成紧凑字符位置 → 对应 `blockIndex` → 同样调用 `startFromBlock`。
 - **默认从可见段落起播**：`startInlineReading()` 先发 `VB_PAGE_INIT { deferState: true }`（标注层建好段落映射但不应用状态，避免页面先被滚动到第 1 段），再查询 `VB_PAGE_QUERY { action:'firstVisibleBlock' }`，把返回的 `blockIndex` 换算成片段下标作为 `startIndex`。标注层用段落整体范围（`blockFullRect`）判断：取视口里最靠上、且开头就在视口内的段落；只在顶部露出尾巴的上一段跳过；读选区时固定从第 1 段开始。
 - Service Worker 的 `dispatchPlayerOp('startFromBlock')` 找到该段第一个片段（逐句模式即第一句），更新 `session.currentIndex`，让 Offscreen `seek` 并自动播放，同时把后续 4 段加入后台预朗诵 `urgent` 队列。
@@ -200,8 +200,10 @@
 
 - **本地诊断日志（`lib/diag.js`）**：`chrome.storage.local` 键 `vb_diag_log` 保存最近 300 条关键事件与异常（环形覆盖）。SW、Offscreen、Sidepanel 用 `recordDiag()` 批量写入（error 级立即落盘）；内容脚本经 `VB_DIAG_LOG` 消息交给 SW 统一落盘；`normalizeDiagEntry()` 会截断超长消息并屏蔽 `sk-` / `ntn_` / `ghp_` / `Bearer` 等密钥格式。日志只在本机，设置 → 通用 → 「异常诊断与上报」可查看计数、导出 JSON（含扩展版本、环境、当前原文朗读会话摘要、预朗诵进度摘要）或清空。
 - **记录点**：扩展安装 / 更新 / 启动；原文朗读开始（语言、音色、语速、粒度、起始索引、来源）；播放指令（`player_op`）及失败 / 异常；Offscreen 恢复；播放器上报的 `error`；Offscreen 合成、播放、音频错误、控制指令异常；页面侧消息失败。
+- **外部暂停自动续播（offscreen.js）**：`audio` 的 `pause` 事件在 `active && playing && !loading && !ended` 时到达，说明不是扩展内部发起的暂停（滚动页面、浏览器媒体干预、系统打断等）→ 记录 `audio_paused_external` 并立刻 `audio.play()` 续播（成功记 `audio_resumed_external`）；若 `play()` 被拒（如 `NotAllowedError`）则置 `playing=false` 并推送「请再点一次播放键」（`audio_resume_external_failed`），10 秒内被中断超过 8 次则停止空转并提示（`audio_pause_storm`）。`playIndex` / `togglePlayback` 的 `AbortError` 分支也会 `emit()`，避免界面停在「正在朗读」而音频已停。
 - **播放看门狗（offscreen.js，每 2.5 秒）**：会话 `playing=true` 且非 loading 时核对真实音频：
-  - `audio.paused` 但状态在播（系统 / 浏览器暂停了媒体）→ 记录 `audio_paused_drift`，自动 `audio.play()` 恢复（记录 `audio_resumed`）；失败则停下并提示“请再点一次播放键”（`audio_resume_failed`）。
+  - `audio.paused && audio.ended`（自然播完但 `ended` 事件没推进队列）→ 记录 `audio_ended_stall`，自动 `playIndex(currentIndex + 1, true)` 或标记读完；
+  - `audio.paused` 但状态在播（外部暂停监听未覆盖的情况）→ 记录 `audio_paused_drift`，自动 `audio.play()` 恢复（记录 `audio_resumed`）；失败则停下并提示“请再点一次播放键”（`audio_resume_failed`）。
   - 播放进度超过 12 秒未前进（解码 / 缓冲卡住）→ 记录 `audio_stall`，间隔 ≥20 秒时重载当前段重试。
   - 页面朗读条在扩展更新 / 重载后若上下文失效，`sendMessage` 失败会触发 `handleDeadContext()` 移除僵尸条并提示刷新页面。
 
@@ -210,7 +212,7 @@
 - 权限：`sidePanel`、`storage`、`scripting`、`tabs`、`contextMenus`、`offscreen`、`alarms`；`host_permissions: <all_urls>` 用于页面提取与本地语音桥 / 翻译 / Notion 请求。
 - 本地语音桥只监听 `127.0.0.1`，校验 `Host` 为回环地址且 `Origin` 为 `chrome-extension://`（或无 Origin 的本机工具），拒绝网页来源；限制请求体、文本长度与参数格式。
 - 所有来自网页 / AI / Notion 的文本通过 `textContent` 写入；链接只使用已知的 Notion 返回 URL 或当前页面 URL；扩展页 CSP 仅允许本地脚本。
-- 自动化验证：`node tests/run-tests.mjs`（58 项，含纯逻辑、英语分析 / 历史、词卡块、预朗诵重试策略与当前段落起播顺序、右键菜单选区判定、原文朗读会话设置合并）、`node --test tests/*.test.mjs`（29 项，含站点缓存、AI 分析缓存与诊断日志去敏 / 环形上限 / 报告结构）、`python3 tests/test_bridge.py`（33 项）、`node scripts/verify-prefetch-recovery.mjs`（预朗诵重试与恢复的端到端验收：用可切换状态的假语音桥驱动真实后台状态机，验证「桥离线 → 持续退避不被判死」「桥恢复 → 自动继续合成」「坏片段挂起 → 恢复后复活重试」）；真实 Chrome for Testing 加载扩展验证原文朗读 / 选段 / 逐句 / 后台预朗诵 / 设置窗口 / 缓存管理（见 `README.md` 第 9 节）。
+- 自动化验证：`node tests/run-tests.mjs`（61 项，含纯逻辑、英语分析 / 历史、词卡块、预朗诵重试策略与当前段落起播顺序、右键菜单选区判定、原文朗读会话设置合并）、`node --test tests/*.test.mjs`（29 项，含站点缓存、AI 分析缓存与诊断日志去敏 / 环形上限 / 报告结构）、`python3 tests/test_bridge.py`（33 项）、`node scripts/verify-prefetch-recovery.mjs`（预朗诵重试与恢复的端到端验收：用可切换状态的假语音桥驱动真实后台状态机，验证「桥离线 → 持续退避不被判死」「桥恢复 → 自动继续合成」「坏片段挂起 → 恢复后复活重试」）；真实 Chrome for Testing 加载扩展验证原文朗读 / 选段 / 逐句 / 后台预朗诵 / 设置窗口 / 缓存管理（见 `README.md` 第 9 节）。
 
 ## 9. 修改架构图
 

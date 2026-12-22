@@ -244,8 +244,12 @@
   let iconLayer = null;
   let iconButtons = [];
   let iconRanges = [];
+  let iconPositions = null;
+  let iconLayoutKnownHeight = 0;
+  let iconLastMeasureAt = 0;
   let iconUpdateScheduled = false;
   let iconListenersBound = false;
+  let lastScrollAt = 0;
 
   try {
     reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -972,16 +976,34 @@
     if (!iconListenersBound) {
       iconListenersBound = true;
       // capture 捕获嵌套容器的滚动；passive 不阻塞滚动
-      window.addEventListener('scroll', scheduleIconUpdate, { passive: true, capture: true });
-      window.addEventListener('resize', scheduleIconUpdate, { passive: true });
+      window.addEventListener('scroll', onReaderScroll, { passive: true, capture: true });
+      window.addEventListener('resize', onReaderResize, { passive: true });
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => {
+          if (!iconListenersBound) return;
+          iconPositions = null;
+          scheduleIconUpdate();
+        }).catch(() => {});
+      }
     }
+  }
+
+  /** 用户滚动页面：记录滚动时间（避免滚动途中误触点击跳段），图标位置用缓存坐标轻量更新。 */
+  function onReaderScroll() {
+    lastScrollAt = Date.now();
+    scheduleIconUpdate();
+  }
+
+  function onReaderResize() {
+    iconPositions = null;
+    scheduleIconUpdate();
   }
 
   function destroyIconLayer() {
     if (iconListenersBound) {
       iconListenersBound = false;
-      window.removeEventListener('scroll', scheduleIconUpdate, { capture: true });
-      window.removeEventListener('resize', scheduleIconUpdate);
+      window.removeEventListener('scroll', onReaderScroll, { capture: true });
+      window.removeEventListener('resize', onReaderResize);
     }
     if (iconHost) {
       try {
@@ -994,6 +1016,9 @@
     iconLayer = null;
     iconButtons = [];
     iconRanges = [];
+    iconPositions = null;
+    iconLayoutKnownHeight = 0;
+    iconLastMeasureAt = 0;
     iconUpdateScheduled = false;
   }
 
@@ -1022,25 +1047,19 @@
     }
   }
 
-  function positionBlockIcons() {
-    if (!active || !iconLayer || !iconButtons.length) return;
+  /**
+   * 测量每个段落首行的文档坐标（只在排版变化时做一次）。
+   * 位置用「文本左侧、段落首行垂直居中」的文档坐标（与滚动无关）；
+   * 之后滚动页面只需按缓存坐标判断是否在视口附近，避免每帧对几百个段落做 Range 布局测量。
+   */
+  function measureIconPositions() {
     const scrollX = window.scrollX || window.pageXOffset || 0;
     const scrollY = window.scrollY || window.pageYOffset || 0;
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 800;
+    const positions = new Array(iconButtons.length).fill(null);
     for (let i = 0; i < iconButtons.length; i += 1) {
-      const button = iconButtons[i];
-      if (!button) continue;
+      if (!iconButtons[i]) continue;
       const rect = blockFirstLineRect(i);
-      if (!rect) {
-        button.style.display = 'none';
-        continue;
-      }
-      // 离视口太远的段落不参与定位，滚动回来时再显示
-      if (rect.bottom < -120 || rect.top > viewportHeight + 120) {
-        button.style.display = 'none';
-        continue;
-      }
-      // 优先放在段落左侧；左侧空间不足时贴到文档左边缘；实在放不下才放到行首内侧
+      if (!rect || (!rect.width && !rect.height)) continue;
       const textLeft = rect.left + scrollX;
       const preferred = textLeft - ICON_SIZE - 6;
       let x;
@@ -1048,8 +1067,47 @@
       else if (textLeft >= ICON_SIZE + 2) x = 0;
       else x = textLeft + 4;
       const y = rect.top + scrollY + Math.max(0, (rect.height - ICON_SIZE) / 2);
-      button.style.display = '';
-      button.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      positions[i] = { x, y };
+    }
+    iconPositions = positions;
+    iconLastMeasureAt = Date.now();
+    try {
+      iconLayoutKnownHeight = document.documentElement.scrollHeight || 0;
+    } catch (error) {
+      iconLayoutKnownHeight = 0;
+    }
+  }
+
+  function positionBlockIcons() {
+    if (!active || !iconLayer || !iconButtons.length) return;
+    const now = Date.now();
+    // 图片 / 懒加载内容可能改变排版：低频校验文档总高度，变了才重新测量（滚动本身不再触发强制布局）。
+    if (iconPositions && now - iconLastMeasureAt > 2000) {
+      let height = 0;
+      try {
+        height = document.documentElement.scrollHeight || 0;
+      } catch (error) {
+        height = 0;
+      }
+      if (height && height !== iconLayoutKnownHeight) measureIconPositions();
+      else iconLastMeasureAt = now;
+    }
+    if (!iconPositions) measureIconPositions();
+    if (!iconPositions) return;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 800;
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    for (let i = 0; i < iconButtons.length; i += 1) {
+      const button = iconButtons[i];
+      if (!button) continue;
+      const pos = iconPositions[i];
+      // 离视口太远的段落不参与定位，滚动回来时再显示
+      if (!pos || pos.y + ICON_SIZE < scrollY - 120 || pos.y > scrollY + viewportHeight + 120) {
+        if (button.style.display !== 'none') button.style.display = 'none';
+        continue;
+      }
+      const transform = `translate(${Math.round(pos.x)}px, ${Math.round(pos.y)}px)`;
+      if (button.style.display === 'none') button.style.display = '';
+      if (button.style.transform !== transform) button.style.transform = transform;
     }
   }
 
@@ -1100,11 +1158,20 @@
       return button;
     });
     iconLayer.replaceChildren(fragment);
+    iconPositions = null;
     updateBlockIconActive();
     positionBlockIcons();
-    // 图片、字体等延迟加载会改变排版：稍后再补两次定位
-    window.setTimeout(positionBlockIcons, 400);
-    window.setTimeout(positionBlockIcons, 1600);
+    // 图片、字体等延迟加载会改变排版：稍后再补两次测量与定位
+    window.setTimeout(() => {
+      if (!active || !iconLayer) return;
+      iconPositions = null;
+      positionBlockIcons();
+    }, 400);
+    window.setTimeout(() => {
+      if (!active || !iconLayer) return;
+      iconPositions = null;
+      positionBlockIcons();
+    }, 1600);
   }
 
   /** 段落整体在视口中的范围（合并该段所有行），用于判断「用户正在看哪一段」。 */
@@ -1207,6 +1274,9 @@
 
   function onReaderPageClick(event) {
     if (!active || !state || !textMap || event.detail > 1) return;
+    // 滚轮 / 触控板滚动过程中产生的误触点击（轻点、松手抖动）不当作「从这段开始朗读」，
+    // 避免滑动页面时突然跳段或打断正在进行的朗读。
+    if (Date.now() - lastScrollAt < 300) return;
     const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
     if (host && (path.includes(host) || event.target === host)) return;
     if (iconHost && (path.includes(iconHost) || event.target === iconHost)) return;

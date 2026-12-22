@@ -267,7 +267,11 @@ async function playIndex(index, autoPlay = true) {
   } catch (error) {
     if (token !== state.audioToken) return;
     state.playing = false;
-    if (error && error.name === 'AbortError') return;
+    if (error && error.name === 'AbortError') {
+      // 被新的播放 / 暂停打断：必须同步一次状态，否则界面会停在「正在朗读」而音频已停。
+      emit();
+      return;
+    }
     state.error = error && error.name === 'NotAllowedError'
       ? '浏览器需要一次点击才能播放，请再点一次播放键'
       : `播放失败：${(error && error.message) || '未知错误'}`;
@@ -319,7 +323,14 @@ async function togglePlayback() {
     try {
       await audio.play();
     } catch (error) {
-      if (error && error.name === 'AbortError') return;
+      if (error && error.name === 'AbortError') {
+        // 播放刚开始就被暂停 / 切段打断：把 playing 复位并下发，别让朗读条停在暂停图标。
+        if (state.playing) {
+          state.playing = false;
+          emit();
+        }
+        return;
+      }
       state.playing = false;
       state.error = error && error.name === 'NotAllowedError'
         ? '浏览器需要一次点击才能播放，请再点一次播放键'
@@ -478,6 +489,71 @@ audio.addEventListener('ended', () => {
   emit();
 });
 
+// 外部暂停（滚动页面、浏览器媒体干预、系统打断等）不是用户按的暂停：
+// 朗读不能因此中断，更不能让界面停在「正在朗读」而实际没有声音。
+// 暂停事件到达时若状态仍是 playing / 非 loading（说明不是扩展内部 releaseAudio / toggle / pause 发起）：
+// 1) 立刻尝试继续播放（和 NoPause 类工具同思路，滚动页面不打断朗读）；
+// 2) 浏览器拒绝（如需要用户手势）或短时间反复被打断，则同步成「已暂停 + 提示」，界面不再假装在朗读。
+let externalResumeInFlight = false;
+let externalPauseAt = [];
+const EXTERNAL_PAUSE_WINDOW_MS = 10000;
+const EXTERNAL_PAUSE_LIMIT = 8;
+
+function handleExternalPause(cause) {
+  if (!state.active || state.loading || !state.playing || audio.ended) return;
+  const now = Date.now();
+  externalPauseAt = externalPauseAt.filter((t) => now - t < EXTERNAL_PAUSE_WINDOW_MS);
+  externalPauseAt.push(now);
+  if (externalPauseAt.length > EXTERNAL_PAUSE_LIMIT) {
+    if (externalResumeInFlight) return;
+    state.playing = false;
+    state.error = '朗读被浏览器反复暂停，请稍后点播放键继续';
+    reportDiag({
+      level: 'error', source: 'offscreen', event: 'audio_pause_storm',
+      message: '短时间内外部分断了太多次朗读，已暂停避免空转',
+      data: { index: state.currentIndex, count: externalPauseAt.length, windowMs: EXTERNAL_PAUSE_WINDOW_MS, cause }
+    });
+    emit();
+    return;
+  }
+  if (externalResumeInFlight) return;
+  externalResumeInFlight = true;
+  const token = state.audioToken;
+  reportDiag({
+    level: 'warn', source: 'offscreen', event: 'audio_paused_external',
+    message: '朗读中音频被外部暂停（非扩展发起），已尝试自动继续',
+    data: { index: state.currentIndex, cause, readyState: audio.readyState, networkState: audio.networkState }
+  });
+  audio.play().then(() => {
+    if (token === state.audioToken && state.active && state.playing) {
+      reportDiag({
+        level: 'info', source: 'offscreen', event: 'audio_resumed_external',
+        message: '已自动继续被外部暂停的朗读',
+        data: { index: state.currentIndex, cause }
+      });
+    }
+  }).catch((error) => {
+    if (token !== state.audioToken || !state.playing || !state.active) return;
+    state.playing = false;
+    state.error = error && error.name === 'NotAllowedError'
+      ? '浏览器暂停了朗读，请再点一次播放键'
+      : '朗读被暂停，请再点一次播放键';
+    reportDiag({
+      level: 'error', source: 'offscreen', event: 'audio_resume_external_failed',
+      message: `${(error && error.name) || 'Error'}: ${(error && error.message) || ''}`,
+      data: { index: state.currentIndex, cause }
+    });
+    emit();
+  }).finally(() => {
+    externalResumeInFlight = false;
+  });
+}
+
+audio.addEventListener('pause', () => {
+  if (!state.active || state.loading || !state.playing || audio.ended) return;
+  handleExternalPause('pause-event');
+});
+
 audio.addEventListener('timeupdate', () => {
   if (!state.active || state.loading) return;
   state.time = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
@@ -540,9 +616,31 @@ function runWatchdog() {
   const now = Date.now();
   const time = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
 
+  // 情况零：状态仍是「正在朗读」，但音频元素已经自然播完（ended 事件丢失 / 被中断）
+  if (audio.paused && audio.ended) {
+    resetWatchdogState();
+    if (state.currentIndex + 1 < state.chunks.length) {
+      reportDiag({
+        level: 'warn', source: 'offscreen', event: 'audio_ended_stall',
+        message: '音频已播完但队列没有前进，自动续读下一段',
+        data: { index: state.currentIndex }
+      });
+      playIndex(state.currentIndex + 1, true).catch(() => {});
+    } else {
+      state.playing = false;
+      state.loading = false;
+      state.finished = true;
+      state.time = Number.isFinite(audio.duration) ? audio.duration : state.time;
+      emit();
+    }
+    return;
+  }
+
   // 情况一：会话认为正在朗读，但音频被暂停（或未真正开始播放）
   if (audio.paused && !audio.ended) {
     resetWatchdogState();
+    // 外部暂停监听已立刻尝试续播：不要重复 play() 与重复记日志。
+    if (externalResumeInFlight) return;
     reportDiag({
       level: 'error', source: 'offscreen', event: 'audio_paused_drift',
       message: '状态显示正在朗读，但音频实际处于暂停',
