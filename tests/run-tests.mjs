@@ -27,7 +27,7 @@ import {
   prefetchBackoffMs, prefetchWaitingDelayMs, prefetchWaitingMaxRounds, planBatchOutcome
 } from '../extension/background/prefetch.js';
 import {
-  menuPrefersSelection, sessionSpeechForSettings, prefetchFocusIndex, orderedPrefetchTexts
+  menuPrefersSelection, sessionSpeechForSettings, prefetchFocusIndex, orderedPrefetchTexts, startIndexForBlock
 } from '../extension/background/page-session.js';
 
 async function closeMockServer(server) {
@@ -1180,6 +1180,41 @@ await test('原文朗读会话：设置变化时按当前语种重新取分语�
   const kept = sessionSpeechForSettings(enSession, manual);
   assert.equal(kept.rate, 1);
   assert.equal(kept.voice, 'en-US-AriaNeural');
+});
+
+await test('原文朗读重启：按停止时的段落定位起始 chunk', () => {
+  const chunks = [
+    { text: 'A1', blockIndex: 0 },
+    { text: 'A2', blockIndex: 0 },
+    { text: 'B1', blockIndex: 1 },
+    { text: 'B2', blockIndex: 1 },
+    { text: 'C1', blockIndex: 2 },
+    { text: 'C2', blockIndex: 2 }
+  ];
+  assert.equal(startIndexForBlock(chunks, 0), 0);
+  assert.equal(startIndexForBlock(chunks, 1), 2, '第 2 段对应第一个 blockIndex>=1 的 chunk');
+  assert.equal(startIndexForBlock(chunks, 2), 4);
+  assert.equal(startIndexForBlock(chunks, 99), 0, '越界段落回退到开头');
+  assert.equal(startIndexForBlock(chunks, -3), 0);
+  assert.equal(startIndexForBlock(chunks, null), 0);
+  assert.equal(startIndexForBlock([], 2), 0);
+  // 段落被拆成多个 chunk 时仍从该段第一个 chunk 开始
+  const split = [{ text: 'A', blockIndex: 0 }, { text: 'B1', blockIndex: 1 }, { text: 'B2', blockIndex: 1 }, { text: 'C', blockIndex: 2 }];
+  assert.equal(startIndexForBlock(split, 1), 1);
+  assert.equal(startIndexForBlock(split, 2), 3);
+});
+
+await test('原文朗读朗读条：会话失效时会清除假播放态并可从当前段重启', async () => {
+  // 源码级回归：后台必须用 NO_SESSION 标记会话已结束，朗读条必须把 playing/loading 复位并支持 restart。
+  const { readFileSync } = await import('node:fs');
+  const bg = readFileSync('extension/background/page-session.js', 'utf8');
+  const page = readFileSync('extension/content/page-reader.js', 'utf8');
+  assert.match(bg, /code:\s*'NO_SESSION'/);
+  assert.match(bg, /action === 'restart'[\s\S]{0,900}startInlineReading\(tab,\s*\{\s*preferSelection:\s*false,\s*startBlockIndex/);
+  assert.match(page, /function markSessionLost[\s\S]{0,500}playing:\s*false[\s\S]{0,80}loading:\s*false/);
+  assert.match(page, /if \(result && result\.code === 'NO_SESSION'\)\s*\{?\s*markSessionLost\(message\)/);
+  assert.match(page, /function restartReading[\s\S]{0,500}action: 'restart'/);
+  assert.match(page, /if \(sessionLost\)\s*\{[\s\S]{0,80}restartReading\(currentBlockIndex\(\)\)/);
 });
 
 await test('原文朗读预朗诵顺序：从当前段落起向后优先，再补前面的段落', () => {

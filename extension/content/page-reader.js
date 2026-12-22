@@ -224,6 +224,8 @@
   let pageSettings = null;
   let voices = [];
   let state = null;
+  let sessionLost = false;
+  let restarting = false;
   let seeking = false;
   let pendingState = null;
   let sessionId = '';
@@ -343,12 +345,65 @@
     }
   }
 
+  function currentBlockIndex() {
+    const chunk = state && state.chunk;
+    if (chunk && Number.isInteger(chunk.blockIndex) && chunk.blockIndex >= 0) return chunk.blockIndex;
+    return 0;
+  }
+
+  /** 会话已失效（后台已无会话）：把朗读条从「正在朗读」切回可重新开始的状态，不留下假播放状态。 */
+  function markSessionLost(message) {
+    sessionLost = true;
+    if (!state) return;
+    state = {
+      ...state,
+      playing: false,
+      loading: false,
+      finished: false,
+      error: message || '原文朗读会话已结束，点击播放可重新开始。'
+    };
+    updateUiFromState();
+  }
+
+  async function restartReading(blockIndex) {
+    if (restarting) return null;
+    restarting = true;
+    try {
+      const index = Number.isInteger(blockIndex) && blockIndex > 0 ? blockIndex : 0;
+      reportPageDiag('info', 'player_restart', '', { blockIndex: index });
+      const result = await sendMessage({ type: 'VB_PAGE_REQUEST', action: 'restart', blockIndex: index });
+      if (!result || result.ok === false) {
+        const message = (result && result.message) || '无法重新开始朗读，请重新点击扩展图标。';
+        reportPageDiag('warn', 'player_restart_failed', message, { blockIndex: index });
+        markSessionLost(message);
+      }
+      return result;
+    } finally {
+      restarting = false;
+    }
+  }
+
+  /** 从某个段落开始朗读；若后台会话已结束，则直接从这一段重建会话。 */
+  function playFromBlock(blockIndex) {
+    if (sessionLost) {
+      restartReading(blockIndex);
+      return;
+    }
+    requestPlayer('startFromBlock', { blockIndex }).then((result) => {
+      if (result && result.ok === false && result.code === 'NO_SESSION') restartReading(blockIndex);
+    });
+  }
+
   function requestPlayer(op, payload = {}) {
     return sendMessage({ type: 'VB_PAGE_REQUEST', action: 'player', op, ...payload }).then((result) => {
       if (!result || result.ok === false) {
         const message = (result && result.message) || '后台没有响应，请稍后重试';
         reportPageDiag('warn', 'player_request_failed', message, { op });
-        showUiError(message);
+        if (result && result.code === 'NO_SESSION') {
+          markSessionLost(message);
+        } else {
+          showUiError(message);
+        }
       }
       return result;
     });
@@ -679,7 +734,15 @@
       error: wrap.querySelector('#spr-error')
     };
 
-    els.play.addEventListener('click', () => requestPlayer('toggle'));
+    els.play.addEventListener('click', () => {
+      if (sessionLost) {
+        restartReading(currentBlockIndex());
+        return;
+      }
+      requestPlayer('toggle').then((result) => {
+        if (result && result.ok === false && result.code === 'NO_SESSION') restartReading(currentBlockIndex());
+      });
+    });
     els.prev.addEventListener('click', () => requestPlayer('prev'));
     els.next.addEventListener('click', () => requestPlayer('next'));
     els.close.addEventListener('click', () => {
@@ -1031,7 +1094,7 @@
         event.preventDefault();
         event.stopPropagation();
         if (!active) return;
-        requestPlayer('startFromBlock', { blockIndex: index });
+        playFromBlock(index);
       });
       fragment.append(button);
       return button;
@@ -1158,7 +1221,7 @@
     if (selection && !selection.isCollapsed && selection.toString().trim()) return;
     const blockIndex = blockIndexAtPoint(event.clientX, event.clientY);
     if (blockIndex === null || blockIndex === undefined) return;
-    requestPlayer('startFromBlock', { blockIndex });
+    playFromBlock(blockIndex);
   }
 
   // -------------------------------------------------------------------------
@@ -1176,6 +1239,7 @@
     }
     if (next.sessionId && sessionId && next.sessionId !== sessionId) return;
     if (next.sessionId && !sessionId) sessionId = next.sessionId;
+    sessionLost = false;
     state = next;
     updateHighlight();
     updateUiFromState();
@@ -1220,6 +1284,7 @@
     pageSettings = null;
     voices = [];
     state = null;
+    sessionLost = false;
     seeking = false;
     pendingState = null;
     sessionId = '';

@@ -491,7 +491,19 @@ export function menuPrefersSelection(info) {
 // ---------------------------------------------------------------------------
 // 启动 / 停止原文朗读
 // ---------------------------------------------------------------------------
-export async function startInlineReading(tab, { preferSelection = true } = {}) {
+/**
+ * 起始段落下标：从指定段落（blockIndex）对应的第一个 chunk 开始；找不到或为 0 时从第 0 个开始。
+ * 用于「会话结束后从当前段重新开始」与「从视口可见段落起播」两处。
+ */
+export function startIndexForBlock(chunks, blockIndex) {
+  if (!Array.isArray(chunks) || !chunks.length) return 0;
+  const target = Math.max(0, Math.floor(Number(blockIndex) || 0));
+  if (target <= 0) return 0;
+  const found = chunks.findIndex((chunk) => (Number(chunk && chunk.blockIndex) || 0) >= target);
+  return found > 0 ? found : 0;
+}
+
+export async function startInlineReading(tab, { preferSelection = true, startBlockIndex = null } = {}) {
   if (!tab || typeof tab.id !== 'number') {
     return { ok: false, reason: 'NO_TAB', message: '没有找到当前标签页。' };
   }
@@ -600,18 +612,15 @@ export async function startInlineReading(tab, { preferSelection = true } = {}) {
   });
 
   // 默认从「当前视口里正在展示的段落」开始朗读，而不是永远从第一段开始。
-  let startBlockIndex = 0;
-  if (!usedSelection) {
+  // 会话结束后点击朗读条「播放」重启时，传入 startBlockIndex，从当时停下的段落续读。
+  let targetBlock = Number.isInteger(startBlockIndex) && startBlockIndex > 0 ? startBlockIndex : 0;
+  if (!usedSelection && targetBlock === 0) {
     const visible = await sendTab(tabId, { type: 'VB_PAGE_QUERY', action: 'firstVisibleBlock' });
     if (visible && visible.ok && Number.isInteger(visible.blockIndex) && visible.blockIndex > 0) {
-      startBlockIndex = visible.blockIndex;
+      targetBlock = visible.blockIndex;
     }
   }
-  let startIndex = 0;
-  if (startBlockIndex > 0) {
-    const found = chunks.findIndex((chunk) => chunk.blockIndex >= startBlockIndex);
-    if (found > 0) startIndex = found;
-  }
+  const startIndex = startIndexForBlock(chunks, targetBlock);
   if (startIndex > 0) {
     session.currentIndex = startIndex;
     session.updatedAt = Date.now();
@@ -709,7 +718,11 @@ export async function stopPageSession({ teardown = true, silent = false } = {}) 
 // ---------------------------------------------------------------------------
 async function dispatchPlayerOp(op, payload = {}) {
   const session = await getSession();
-  if (!session) return { ok: false, message: '原文朗读会话已结束，请重新点击扩展图标开始。' };
+  if (!session) {
+    // 浏览器重启 / 扩展重载后 storage.session 可能已清空，但旧页面里的朗读条还在。
+    // 用 NO_SESSION 明确告诉朗读条会话已失效，避免它继续显示「正在朗读」。
+    return { ok: false, code: 'NO_SESSION', message: '原文朗读会话已结束，点击播放可重新开始。' };
+  }
 
   if (op === 'stop') {
     await stopPageSession({ teardown: true });
@@ -859,6 +872,25 @@ export async function handlePageRequest(message, sender) {
       return { ok: true, state: { active: false } };
     }
     return { ok: true, state: combinedState(session) };
+  }
+
+  if (action === 'restart') {
+    // 会话已结束（浏览器重启 / 扩展重载）但页面里的朗读条仍在：
+    // 用户点击播放时从当时停留的段落重新建立会话，不必再点扩展图标。
+    const existing = await getSession();
+    const tabId = senderTabId ?? (existing ? existing.tabId : null);
+    if (typeof tabId !== 'number') {
+      return { ok: false, code: 'NO_TAB', message: '找不到原网页标签页，请重新点击扩展图标开始。' };
+    }
+    let tab = null;
+    try {
+      tab = await chrome.tabs.get(tabId);
+    } catch (error) {
+      tab = null;
+    }
+    if (!tab) return { ok: false, code: 'NO_TAB', message: '原网页已关闭，请回到文章页后重新点击扩展图标。' };
+    const blockIndex = Number.isInteger(message.blockIndex) && message.blockIndex > 0 ? message.blockIndex : null;
+    return startInlineReading(tab, { preferSelection: false, startBlockIndex: blockIndex });
   }
 
   if (action === 'openSettings') {
